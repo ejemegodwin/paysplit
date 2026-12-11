@@ -17,6 +17,7 @@ class Settings(BaseSettings):
     DOJAH_PUBLIC_KEY: str = ""
     DOJAH_PRIVATE_KEY: str = ""
     DOJAH_WIDGET_ID: str = ""
+    DOJAH_WEBHOOK_SECRET: str = ""
 
     model_config = SettingsConfigDict(
         env_file=".env",
