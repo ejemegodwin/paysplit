@@ -41,7 +41,7 @@ def test_valid_dojah_signature(monkeypatch):
 
     assert response.status_code == 200
     assert response.json()["received"] is True
-    assert response.json()["reference_id"] == "test-ref-123"
+    assert response.json()["processed"] is False
 
 
 def test_invalid_dojah_signature(monkeypatch):

@@ -23,3 +23,11 @@ class KYCResponse(BaseModel):
     completed_at: datetime | None
 
     model_config = ConfigDict(from_attributes=True)
+
+class KYCStartResponse(BaseModel):
+    id: int
+    provider_reference: str
+    verification_url: str
+    status: KYCStatus
+
+    model_config = ConfigDict(from_attributes=True)
