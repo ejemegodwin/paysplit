@@ -13,6 +13,11 @@ class Settings(BaseSettings):
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
 
+    DOJAH_APP_ID: str = ""
+    DOJAH_PUBLIC_KEY: str = ""
+    DOJAH_PRIVATE_KEY: str = ""
+    DOJAH_WIDGET_ID: str = ""
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
