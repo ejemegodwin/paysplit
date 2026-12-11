@@ -9,7 +9,7 @@ from app.core.security import (
     hash_password,
     verify_password,
 )
-from app.models import User
+from app.models import User, Wallet
 from app.schemas.auth import (
     TokenResponse,
     UserLogin,
@@ -46,6 +46,15 @@ def register_user(
     )
 
     db.add(new_user)
+    db.flush()
+
+    new_wallet = Wallet(
+        user_id=new_user.id,
+        currency="NGN",
+        balance_kobo=0,
+    )
+
+    db.add(new_wallet)
     db.commit()
     db.refresh(new_user)
 

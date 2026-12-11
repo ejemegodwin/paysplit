@@ -7,6 +7,7 @@ from sqlalchemy.pool import StaticPool
 
 from app.core.database import Base, get_db
 from app.main import app
+from app.models import Wallet
 
 
 # Create a separate in-memory database for testing.
@@ -59,6 +60,17 @@ def test_register_user(client):
     assert response.json()["email"] == "test@example.com"
     assert "hashed_password" not in response.json()
 
+    # Verify that registration automatically created a wallet.
+    db = TestingSessionLocal()
+
+    try:
+        wallet = db.query(Wallet).first()
+
+        assert wallet is not None
+        assert wallet.currency == "NGN"
+        assert wallet.balance_kobo == 0
+    finally:
+        db.close()
 
 def test_duplicate_email_registration(client):
     user_data = {
@@ -150,3 +162,35 @@ def test_access_profile_without_token(client):
     response = client.get("/api/v1/auth/me")
 
     assert response.status_code == 401
+
+def test_get_my_wallet(client):
+    # Register a user (wallet should be created automatically).
+    client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "wallet@example.com",
+            "password": "TestPassword123!",
+        },
+    )
+
+    # Log in to obtain an access token.
+    login_response = client.post(
+        "/api/v1/auth/login",
+        json={
+            "email": "wallet@example.com",
+            "password": "TestPassword123!",
+        },
+    )
+
+    token = login_response.json()["access_token"]
+
+    # Retrieve the authenticated user's wallet.
+    response = client.get(
+        "/api/v1/wallets/me",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["currency"] == "NGN"
+    assert response.json()["balance_kobo"] == 0
+    assert response.json()["user_id"] > 0

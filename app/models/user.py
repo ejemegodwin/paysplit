@@ -2,7 +2,7 @@
 from datetime import datetime
 
 from sqlalchemy import Boolean, DateTime, String, false, func, true
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
 
@@ -43,3 +43,5 @@ class User(Base):
         server_default=func.now(),
         nullable=False,
     )
+
+    wallet = relationship("Wallet", back_populates="user", uselist=False)
