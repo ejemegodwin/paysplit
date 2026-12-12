@@ -83,7 +83,9 @@ Amounts are integer kobo; percentage allocations use the original cycle amount a
 
 ## Deployment / demo
 
-No live deployment or provider-confirmed end-to-end pay-in/payout demo has been completed. The local cycle simulation demonstrates split logic but must be labelled as simulated. A real sandbox credit, resulting transfer reconciliation, and deployment still need to be demonstrated. Run database migrations before serving `uvicorn app.main:app --host 0.0.0.0 --port $PORT`.
+The repository includes a Dockerfile for a container host. Configure `DATABASE_URL` with a persistent PostgreSQL database, plus `JWT_SECRET_KEY` and provider/SMTP secrets in the host secret manager. PostgreSQL URLs are normalized to the installed psycopg 3 driver. Container startup applies Alembic migrations before launching Uvicorn. Run `python -m app.cli create-admin` after the first deployment/migration to create an administrator interactively.
+
+No live deployment or provider-confirmed end-to-end pay-in/payout demo has been completed. The local cycle and admin pay-in simulations must be labelled as simulated. A real sandbox credit, resulting transfer reconciliation, and live deployment still need to be demonstrated.
 
 ## Tool choices
 
