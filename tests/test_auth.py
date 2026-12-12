@@ -669,6 +669,7 @@ def test_reconciliation_reports_pending_transfer_and_ledger_mismatch(client):
 
 def test_admin_auth_is_separate_and_admin_overview_is_protected(client):
     _register(client, "customer@example.com")
+    _verify_email(client, "customer@example.com")
     db = TestingSessionLocal()
     try:
         db.add(AdminUser(
@@ -692,11 +693,31 @@ def test_admin_auth_is_separate_and_admin_overview_is_protected(client):
     overview = client.get("/api/v1/admin/overview", headers=admin_headers)
     assert overview.status_code == 200
     assert overview.json()["registered_users"] == 1
-    assert client.get("/api/v1/wallets/me", headers=admin_headers).status_code == 401
+    user_detail = client.get("/api/v1/admin/users/1", headers=admin_headers)
+    assert user_detail.status_code == 200
+    assert user_detail.json()["user"]["email"] == "customer@example.com"
+    admin_audit = client.get("/api/v1/admin/audit-events", headers=admin_headers, params={
+        "action": "admin.user_detail_viewed",
+    })
+    assert admin_audit.status_code == 200
+    assert admin_audit.json()[0]["resource_id"] == "1"
 
     customer_token = client.post("/api/v1/auth/login", json={
         "email": "customer@example.com", "password": "TestPassword123!",
     }).json()["access_token"]
+    salary = client.post("/api/v1/cycles/execute", headers={"Authorization": f"Bearer {customer_token}"}, json={
+        "cycle_key": "admin-visible-salary", "amount_kobo": 50000,
+    })
+    assert salary.status_code == 201
+    salary_rows = client.get("/api/v1/admin/salary-transactions", headers=admin_headers, params={"user_id": 1})
+    assert salary_rows.status_code == 200
+    assert salary_rows.json()["total"] == 1
+    assert salary_rows.json()["items"][0]["amount_kobo"] == 50000
+    assert client.get("/api/v1/admin/salary-transactions", headers=admin_headers, params={
+        "from_date": "2026-12-15", "to_date": "2026-12-01",
+    }).status_code == 422
+    assert client.get("/api/v1/wallets/me", headers=admin_headers).status_code == 401
+
     assert client.get("/api/v1/admin/overview", headers={
         "Authorization": f"Bearer {customer_token}",
     }).status_code == 401

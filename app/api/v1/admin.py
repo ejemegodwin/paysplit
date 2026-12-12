@@ -1,3 +1,5 @@
+from datetime import date, datetime, time, timedelta
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import func, or_, select
@@ -6,7 +8,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.dependencies import get_current_admin
 from app.core.security import create_access_token, verify_password
-from app.models import AdminUser, Beneficiary, CollectionAccount, KYCVerification, LedgerEntry, PayCycle, SavingsWallet, SplitRule, TransferStatus, User
+from app.models import AdminUser, AuditEvent, Beneficiary, CollectionAccount, KYCVerification, LedgerEntry, PayCycle, SavingsWallet, SplitRule, TransferStatus, User
 from app.services.audit import record_audit
 from app.schemas.admin import AdminProfileUpdate, AdminPasswordChange
 
@@ -110,11 +112,80 @@ def admin_users(
     } for user in users]
 
 
+@router.get("/salary-transactions")
+def admin_salary_transactions(
+    user_id: int | None = Query(default=None, ge=1),
+    from_date: date | None = None,
+    to_date: date | None = None,
+    status: TransferStatus | None = None,
+    limit: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    db: Session = Depends(get_db),
+    _: AdminUser = Depends(get_current_admin),
+):
+    if from_date and to_date and from_date > to_date:
+        raise HTTPException(422, "from_date must be on or before to_date")
+    query = select(LedgerEntry).where(LedgerEntry.direction == "income")
+    if user_id is not None:
+        query = query.where(LedgerEntry.user_id == user_id)
+    if status is not None:
+        query = query.where(LedgerEntry.status == status)
+    if from_date:
+        query = query.where(LedgerEntry.created_at >= datetime.combine(from_date, time.min))
+    if to_date:
+        query = query.where(LedgerEntry.created_at < datetime.combine(to_date + timedelta(days=1), time.min))
+    total = db.scalar(select(func.count()).select_from(query.subquery())) or 0
+    rows = db.scalars(query.order_by(LedgerEntry.created_at.desc(), LedgerEntry.id.desc()).limit(limit).offset(offset)).all()
+    return {
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+        "items": [{
+            "id": row.id,
+            "user_id": row.user_id,
+            "cycle_id": row.cycle_id,
+            "amount_kobo": row.amount_kobo,
+            "status": row.status.value,
+            "source_name": row.source_name,
+            "provider_reference": row.provider_reference,
+            "created_at": row.created_at,
+        } for row in rows],
+    }
+
+
+@router.get("/audit-events")
+def admin_audit_events(
+    user_id: int | None = Query(default=None, ge=1),
+    action: str | None = Query(default=None, min_length=1, max_length=80),
+    limit: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    db: Session = Depends(get_db),
+    _: AdminUser = Depends(get_current_admin),
+):
+    query = select(AuditEvent)
+    if user_id is not None:
+        query = query.where(AuditEvent.user_id == user_id)
+    if action:
+        query = query.where(AuditEvent.action == action)
+    rows = db.scalars(query.order_by(AuditEvent.created_at.desc(), AuditEvent.id.desc()).limit(limit).offset(offset)).all()
+    return [{
+        "id": row.id,
+        "user_id": row.user_id,
+        "actor_type": row.actor_type,
+        "action": row.action,
+        "resource_type": row.resource_type,
+        "resource_id": row.resource_id,
+        "details": row.details,
+        "created_at": row.created_at,
+    } for row in rows]
+
+
 @router.get("/users/{user_id}")
-def admin_user_detail(user_id: int, db: Session = Depends(get_db), _: AdminUser = Depends(get_current_admin)):
+def admin_user_detail(user_id: int, db: Session = Depends(get_db), admin: AdminUser = Depends(get_current_admin)):
     user = db.scalar(select(User).where(User.id == user_id))
     if user is None:
         raise HTTPException(404, "User not found")
+    record_audit(db, user_id=None, actor_type="admin", action="admin.user_detail_viewed", resource_type="user", resource_id=user.id, details={"admin_id": admin.id})
     account = db.scalar(select(CollectionAccount).where(CollectionAccount.user_id == user.id))
     verifications = db.scalars(select(KYCVerification).where(KYCVerification.user_id == user.id).order_by(KYCVerification.id.desc())).all()
     wallets = db.scalars(select(SavingsWallet).where(SavingsWallet.user_id == user.id).order_by(SavingsWallet.id)).all()
@@ -122,7 +193,7 @@ def admin_user_detail(user_id: int, db: Session = Depends(get_db), _: AdminUser 
     rules = db.scalars(select(SplitRule).where(SplitRule.user_id == user.id).order_by(SplitRule.priority, SplitRule.id)).all()
     cycles = db.scalars(select(PayCycle).where(PayCycle.user_id == user.id).order_by(PayCycle.created_at.desc()).limit(50)).all()
     transactions = db.scalars(select(LedgerEntry).where(LedgerEntry.user_id == user.id).order_by(LedgerEntry.created_at.desc()).limit(100)).all()
-    return {
+    response = {
         "user": {"id": user.id, "first_name": user.first_name, "last_name": user.last_name,
                  "email": user.email, "email_verified": user.email_verified,
                  "kyc_verified": user.is_kyc_verified, "country": user.country,
@@ -151,3 +222,5 @@ def admin_user_detail(user_id: int, db: Session = Depends(get_db), _: AdminUser 
                           "provider_reference": item.provider_reference,
                           "created_at": item.created_at} for item in transactions],
     }
+    db.commit()
+    return response
