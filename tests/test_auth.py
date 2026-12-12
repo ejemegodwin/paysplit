@@ -617,3 +617,50 @@ def test_audit_log_records_safe_user_events_and_is_scoped(client):
     assert "wallet.created" in actions
     assert all("email" not in event and "password" not in event for event in events.json())
     assert client.get("/api/v1/audit/me", params={"limit": 101}, headers=headers).status_code == 422
+
+
+def test_reconciliation_reports_pending_transfer_and_ledger_mismatch(client):
+    _register(client, "reconcile@example.com")
+    _verify_email(client, "reconcile@example.com")
+    token = client.post("/api/v1/auth/login", json={
+        "email": "reconcile@example.com", "password": "TestPassword123!",
+    }).json()["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+    db = TestingSessionLocal()
+    try:
+        db.query(User).filter(User.email == "reconcile@example.com").update({User.is_kyc_verified: True})
+        db.commit()
+    finally:
+        db.close()
+    beneficiary = client.post("/api/v1/beneficiaries", headers=headers, json={
+        "name": "Test recipient", "bank_code": "001", "account_number": "1234567890",
+    }).json()
+    client.post("/api/v1/rules", headers=headers, json={
+        "name": "Transfer rule", "kind": "fixed", "amount": 20000,
+        "beneficiary_id": beneficiary["id"],
+    })
+    cycle = client.post("/api/v1/cycles/execute", headers=headers, json={
+        "cycle_key": "reconciliation-cycle", "amount_kobo": 50000,
+    })
+    assert cycle.status_code == 201
+    transfer = next(row for row in cycle.json() if row["direction"] == "transfer")
+
+    report = client.get("/api/v1/reconciliation/me", headers=headers)
+    assert report.status_code == 200
+    assert report.json()["status"] == "awaiting_provider_confirmation"
+    assert report.json()["pending_transfer_count"] == 1
+    assert report.json()["pending_transfers"][0]["transaction_id"] == transfer["id"]
+
+    db = TestingSessionLocal()
+    try:
+        posting = db.query(LedgerPosting).filter(
+            LedgerPosting.event_key == f"ledger-entry:{transfer['id']}:allocation",
+            LedgerPosting.side == "debit",
+        ).one()
+        posting.amount_kobo -= 1
+        db.commit()
+    finally:
+        db.close()
+    mismatched = client.get("/api/v1/reconciliation/me", headers=headers)
+    assert mismatched.json()["status"] == "attention_required"
+    assert mismatched.json()["discrepancy_count"] == 1

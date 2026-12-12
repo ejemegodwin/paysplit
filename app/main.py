@@ -9,6 +9,7 @@ from app.api.v1.wallets import router as wallets_router
 from app.api.v1.finance import router as finance_router
 from app.api.v1.payments import router as payments_router
 from app.api.v1.audit import router as audit_router
+from app.api.v1.reconciliation import router as reconciliation_router
 
 
 app = FastAPI(
@@ -25,6 +26,7 @@ app.include_router(wallets_router, prefix="/api/v1")
 app.include_router(finance_router, prefix="/api/v1")
 app.include_router(payments_router, prefix="/api/v1")
 app.include_router(audit_router, prefix="/api/v1")
+app.include_router(reconciliation_router, prefix="/api/v1")
 
 
 @app.get("/", tags=["Health"])
