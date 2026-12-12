@@ -10,7 +10,7 @@ from sqlalchemy.pool import StaticPool
 
 from app.core.database import Base, get_db
 from app.main import app
-from app.models import AdminUser, AuthActionToken, CollectionAccount, LedgerPosting, User, Wallet
+from app.models import AdminActionToken, AdminUser, AuthActionToken, CollectionAccount, LedgerPosting, User, Wallet
 from app.core.security import hash_password
 from app.models import NotificationOutbox
 
@@ -804,6 +804,49 @@ def test_admin_auth_is_separate_and_admin_overview_is_protected(client):
     }).status_code == 401
     assert client.post("/api/v1/admin/auth/logout", headers=admin_headers).status_code == 200
     assert client.get("/api/v1/admin/overview", headers=admin_headers).status_code == 401
+
+
+def test_admin_password_reset_is_one_time_and_revokes_sessions(client, monkeypatch):
+    db = TestingSessionLocal()
+    try:
+        db.add(AdminUser(
+            email="reset-admin@example.com", first_name="Reset", last_name="Admin",
+            hashed_password=hash_password("AdminPassword123!"),
+        ))
+        db.commit()
+    finally:
+        db.close()
+    monkeypatch.setattr(
+        "app.api.v1.admin.send_email",
+        lambda recipient, subject, body: TEST_EMAILS.append({"recipient": recipient, "subject": subject, "body": body}),
+    )
+    generic = client.post("/api/v1/admin/auth/password-reset/request", json={"email": "unknown-admin@example.com"})
+    requested = client.post("/api/v1/admin/auth/password-reset/request", json={"email": "reset-admin@example.com"})
+    assert generic.status_code == requested.status_code == 202
+    assert generic.json() == requested.json()
+    token = _verification_token("reset-admin@example.com", purpose="Reset")
+    db = TestingSessionLocal()
+    try:
+        stored = db.query(AdminActionToken).one()
+        assert stored.token_hash != token
+    finally:
+        db.close()
+
+    old_login = client.post("/api/v1/admin/auth/login", json={
+        "email": "reset-admin@example.com", "password": "AdminPassword123!",
+    })
+    old_token = old_login.json()["access_token"]
+    reset = client.post("/api/v1/admin/auth/password-reset/confirm", json={
+        "token": token, "new_password": "NewAdminPassword123!",
+    })
+    assert reset.status_code == 200
+    assert client.get("/api/v1/admin/overview", headers={"Authorization": f"Bearer {old_token}"}).status_code == 401
+    assert client.post("/api/v1/admin/auth/password-reset/confirm", json={
+        "token": token, "new_password": "AnotherAdminPassword123!",
+    }).status_code == 400
+    assert client.post("/api/v1/admin/auth/login", json={
+        "email": "reset-admin@example.com", "password": "NewAdminPassword123!",
+    }).status_code == 200
 
 
 def test_notification_outbox_sends_and_deduplicates(client, monkeypatch):

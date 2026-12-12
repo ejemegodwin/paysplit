@@ -116,6 +116,15 @@
           }
         },
         {
+          "name": "Request admin password reset",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"email\": \"admin@example.com\"\n}" },
+            "url": "{{base_url}}/api/v1/admin/auth/password-reset/request"
+          }
+        },
+        {
           "name": "Admin overview",
           "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{admin_token}}" }], "url": "{{base_url}}/api/v1/admin/overview" }
         },

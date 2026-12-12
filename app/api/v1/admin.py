@@ -1,4 +1,7 @@
-from datetime import date, datetime, time, timedelta
+import hashlib
+import logging
+import secrets
+from datetime import date, datetime, time, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, EmailStr, Field
@@ -9,18 +12,26 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.dependencies import get_current_admin
-from app.core.security import create_access_token, verify_password
-from app.models import AdminUser, AuditEvent, Beneficiary, CollectionAccount, KYCVerification, LedgerEntry, PayCycle, SavingsWallet, SplitRule, TransferStatus, User
+from app.core.security import create_access_token, hash_password, verify_password
+from app.models import AdminActionToken, AdminUser, AuditEvent, Beneficiary, CollectionAccount, KYCVerification, LedgerEntry, PayCycle, SavingsWallet, SplitRule, TransferStatus, User
 from app.services.audit import record_audit
-from app.schemas.admin import AdminProfileUpdate, AdminPasswordChange
+from app.schemas.admin import AdminPasswordResetConfirm, AdminPasswordResetRequest, AdminProfileUpdate, AdminPasswordChange
 from app.schemas.finance import CycleReceipt
 from app.services.split_engine import create_split_cycle
+from app.services.email_delivery import EmailDeliveryError, send_email
 from app.models import AuthThrottle
 from app.services.auth_throttle import is_login_blocked, login_bucket, record_login_failure
 from sqlalchemy import delete
 
 
 router = APIRouter(prefix="/admin", tags=["Administration"])
+logger = logging.getLogger(__name__)
+ADMIN_RESET_TTL = timedelta(hours=1)
+ADMIN_RESET_LIMIT = 3
+
+
+def _admin_token_hash(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
 class AdminLogin(BaseModel):
@@ -56,6 +67,60 @@ def admin_login(body: AdminLogin, request: Request, db: Session = Depends(get_db
     }}
 
 
+@router.post("/auth/password-reset/request", status_code=202)
+def request_admin_password_reset(body: AdminPasswordResetRequest, db: Session = Depends(get_db)):
+    admin = db.scalar(select(AdminUser).where(func.lower(AdminUser.email) == body.email.strip().lower()))
+    now = datetime.now(timezone.utc)
+    if admin is not None and admin.is_active:
+        sent_count = db.scalar(select(func.count(AdminActionToken.id)).where(
+            AdminActionToken.admin_id == admin.id,
+            AdminActionToken.created_at >= now - timedelta(hours=1),
+        )) or 0
+        if sent_count < ADMIN_RESET_LIMIT:
+            token = secrets.token_urlsafe(32)
+            db.add(AdminActionToken(admin_id=admin.id, token_hash=_admin_token_hash(token), expires_at=now + ADMIN_RESET_TTL))
+            db.commit()
+            try:
+                send_email(admin.email, "Reset your PaySplit admin password",
+                           "POST the one-time token to /api/v1/admin/auth/password-reset/confirm within one hour.\n\n"
+                           f"One-time token: {token}\n")
+            except EmailDeliveryError:
+                logger.warning("Admin password reset email delivery failed")
+    return {"message": "If the admin account exists, reset instructions will be sent."}
+
+
+@router.post("/auth/password-reset/confirm")
+def confirm_admin_password_reset(body: AdminPasswordResetConfirm, db: Session = Depends(get_db)):
+    action = db.scalar(select(AdminActionToken).where(
+        AdminActionToken.token_hash == _admin_token_hash(body.token),
+    ).with_for_update())
+    if action is None or action.consumed_at is not None:
+        db.rollback()
+        raise HTTPException(400, "Reset token is invalid, expired, or already used")
+    expires_at = action.expires_at
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    if expires_at <= datetime.now(timezone.utc):
+        db.rollback()
+        raise HTTPException(400, "Reset token is invalid, expired, or already used")
+    admin = db.scalar(select(AdminUser).where(AdminUser.id == action.admin_id))
+    if admin is None or not admin.is_active:
+        db.rollback()
+        raise HTTPException(400, "Reset token is invalid, expired, or already used")
+    now = datetime.now(timezone.utc)
+    action.consumed_at = now
+    for pending in db.scalars(select(AdminActionToken).where(
+        AdminActionToken.admin_id == admin.id,
+        AdminActionToken.consumed_at.is_(None),
+    )).all():
+        pending.consumed_at = now
+    admin.hashed_password = hash_password(body.new_password)
+    admin.token_version += 1
+    record_audit(db, user_id=None, actor_type="admin", action="admin.password_reset", resource_type="admin_user", resource_id=admin.id, details={"admin_id": admin.id})
+    db.commit()
+    return {"password_reset": True, "reauthentication_required": True}
+
+
 @router.post("/auth/logout")
 def admin_logout(admin: AdminUser = Depends(get_current_admin), db: Session = Depends(get_db)):
     admin.token_version += 1
@@ -83,7 +148,6 @@ def update_admin_profile(body: AdminProfileUpdate, admin: AdminUser = Depends(ge
 def change_admin_password(body: AdminPasswordChange, admin: AdminUser = Depends(get_current_admin), db: Session = Depends(get_db)):
     if not verify_password(body.current_password, admin.hashed_password):
         raise HTTPException(401, "Current password is incorrect")
-    from app.core.security import hash_password
     admin.hashed_password = hash_password(body.new_password)
     admin.token_version += 1
     record_audit(db, user_id=None, actor_type="admin", action="admin.password_changed", resource_type="admin_user", resource_id=admin.id, details={"admin_id": admin.id})

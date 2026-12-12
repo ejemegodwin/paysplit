@@ -10,3 +10,12 @@ class AdminProfileUpdate(BaseModel):
 class AdminPasswordChange(BaseModel):
     current_password: str = Field(min_length=1, max_length=128)
     new_password: str = Field(min_length=12, max_length=128)
+
+
+class AdminPasswordResetRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=255)
+
+
+class AdminPasswordResetConfirm(BaseModel):
+    token: str = Field(min_length=20, max_length=128)
+    new_password: str = Field(min_length=12, max_length=128)
