@@ -5,8 +5,8 @@ import calendar
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import func, select
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -18,6 +18,8 @@ from app.core.security import (
 )
 from app.models import AuthActionToken, SavingsWallet, User, Wallet
 from app.services.audit import record_audit
+from app.models import AuthThrottle
+from app.services.auth_throttle import is_login_blocked, login_bucket, record_login_failure
 from app.services.email_delivery import EmailDeliveryError, send_email
 from app.schemas.auth import (
     EmailRequest,
@@ -169,8 +171,13 @@ def register_user(
 @router.post("/login", response_model=TokenResponse)
 def login_user(
     user_data: UserLogin,
+    request: Request,
     db: Session = Depends(get_db),
 ):
+    client_address = request.client.host if request.client else "unknown"
+    bucket_key = login_bucket(user_data.email, client_address)
+    if is_login_blocked(db, bucket_key):
+        raise HTTPException(status_code=429, detail="Too many failed sign-in attempts; try again in 15 minutes")
     user = db.scalar(
         select(User).where(User.email == user_data.email)
     )
@@ -179,6 +186,10 @@ def login_user(
         user_data.password,
         user.hashed_password,
     ):
+        record_login_failure(db, bucket_key)
+        if user is not None:
+            record_audit(db, user_id=user.id, actor_type="system", action="auth.login_failed", resource_type="user", resource_id=user.id)
+        db.commit()
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid email or password",
@@ -192,6 +203,7 @@ def login_user(
         )
 
     access_token = create_access_token(str(user.id), user.token_version)
+    db.execute(delete(AuthThrottle).where(AuthThrottle.bucket_key == bucket_key))
     record_audit(db, user_id=user.id, action="auth.login", resource_type="user", resource_id=user.id)
     db.commit()
 

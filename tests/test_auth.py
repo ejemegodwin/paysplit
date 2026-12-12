@@ -133,6 +133,28 @@ def test_login_user(client):
     assert response.json()["email_verified"] is False
 
 
+def test_login_limits_repeated_failures_without_storing_email(client):
+    _register(client, "throttled@example.com")
+    for _ in range(5):
+        response = client.post("/api/v1/auth/login", json={
+            "email": "throttled@example.com", "password": "WrongPassword123!",
+        })
+        assert response.status_code == 401
+    blocked = client.post("/api/v1/auth/login", json={
+        "email": "throttled@example.com", "password": "TestPassword123!",
+    })
+    assert blocked.status_code == 429
+    db = TestingSessionLocal()
+    try:
+        from app.models import AuthThrottle
+        bucket = db.query(AuthThrottle).one()
+        assert len(bucket.bucket_key) == 64
+        assert "throttled@example.com" not in bucket.bucket_key
+        assert bucket.failures == 5
+    finally:
+        db.close()
+
+
 def test_email_verification_and_profile_setup(client):
     _register(client, "verify@example.com")
     token = _verification_token("verify@example.com")

@@ -1,6 +1,6 @@
 from datetime import date, datetime, time, timedelta
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
@@ -15,6 +15,9 @@ from app.services.audit import record_audit
 from app.schemas.admin import AdminProfileUpdate, AdminPasswordChange
 from app.schemas.finance import CycleReceipt
 from app.services.split_engine import create_split_cycle
+from app.models import AuthThrottle
+from app.services.auth_throttle import is_login_blocked, login_bucket, record_login_failure
+from sqlalchemy import delete
 
 
 router = APIRouter(prefix="/admin", tags=["Administration"])
@@ -32,10 +35,19 @@ class AdminSimulationRequest(BaseModel):
 
 
 @router.post("/auth/login")
-def admin_login(body: AdminLogin, db: Session = Depends(get_db)):
+def admin_login(body: AdminLogin, request: Request, db: Session = Depends(get_db)):
+    client_address = request.client.host if request.client else "unknown"
+    bucket_key = login_bucket(f"admin:{body.email}", client_address)
+    if is_login_blocked(db, bucket_key):
+        raise HTTPException(429, "Too many failed sign-in attempts; try again in 15 minutes")
     admin = db.scalar(select(AdminUser).where(func.lower(AdminUser.email) == body.email.lower()))
     if admin is None or not admin.is_active or not verify_password(body.password, admin.hashed_password):
+        record_login_failure(db, bucket_key)
+        if admin is not None:
+            record_audit(db, user_id=None, actor_type="admin", action="admin.login_failed", resource_type="admin_user", resource_id=admin.id, details={"admin_id": admin.id})
+        db.commit()
         raise HTTPException(401, "Invalid admin email or password", headers={"WWW-Authenticate": "Bearer"})
+    db.execute(delete(AuthThrottle).where(AuthThrottle.bucket_key == bucket_key))
     token = create_access_token(f"admin:{admin.id}", admin.token_version, role="admin")
     record_audit(db, user_id=None, actor_type="admin", action="admin.login", resource_type="admin_user", resource_id=admin.id, details={"admin_id": admin.id})
     db.commit()
