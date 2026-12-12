@@ -4,6 +4,7 @@ from sqlalchemy.orm import Session
 
 from app.models import Beneficiary, LedgerEntry, PayCycle, RuleKind, SavingsWallet, SplitRule, TransferStatus, User, Wallet
 from app.services.ledger import post_journal, user_balance
+from app.services.audit import record_audit
 
 
 def build_split_plan(db: Session, user: User, amount_kobo: int) -> tuple[list[SplitRule], list[dict], int]:
@@ -204,5 +205,14 @@ def _execute_cycle(
         cycle.status = "failed"
     else:
         cycle.status = "completed"
+    record_audit(
+        db,
+        user_id=user.id,
+        actor_type="system" if execution_type == "automatic" else "user",
+        action="split.execution_created",
+        resource_type="pay_cycle",
+        resource_id=cycle.id,
+        details={"execution_type": execution_type, "amount_kobo": amount_kobo, "status": cycle.status},
+    )
     db.flush()
     return entries

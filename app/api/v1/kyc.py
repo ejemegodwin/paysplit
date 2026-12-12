@@ -8,6 +8,7 @@ from app.core.config import settings
 from app.core.database import get_db
 from app.core.dependencies import get_email_verified_user
 from app.models import KYCStatus, KYCVerification, User
+from app.services.audit import record_audit
 from app.schemas.kyc import KYCSubmission, KYCStartResponse
 
 
@@ -53,6 +54,8 @@ def start_kyc_verification(
     )
 
     db.add(verification)
+    db.flush()
+    record_audit(db, user_id=current_user.id, action="kyc.started", resource_type="kyc_verification", resource_id=verification.id, details={"provider": "Dojah", "status": "pending"})
     db.commit()
     db.refresh(verification)
 

@@ -4,6 +4,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models import KYCStatus, KYCVerification, User
+from app.services.audit import record_audit
 
 
 def process_kyc_event(event: dict, db: Session) -> bool:
@@ -80,6 +81,15 @@ def process_kyc_event(event: dict, db: Session) -> bool:
         if user:
             user.is_kyc_verified = (
                 verification.status == KYCStatus.VERIFIED
+            )
+            record_audit(
+                db,
+                user_id=user.id,
+                actor_type="system",
+                action="kyc.result",
+                resource_type="kyc_verification",
+                resource_id=verification.id,
+                details={"provider": verification.provider, "status": verification.status.value},
             )
 
     db.commit()

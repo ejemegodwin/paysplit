@@ -7,6 +7,7 @@ from app.models import (
 )
 from app.services.split_engine import create_split_cycle
 from app.services.ledger import post_journal
+from app.services.audit import record_audit
 
 
 def apply_hepaid_event(event: dict, db: Session) -> tuple[bool, list[int]]:
@@ -55,6 +56,7 @@ def apply_hepaid_event(event: dict, db: Session) -> tuple[bool, list[int]]:
             raise HTTPException(400, "Invalid HePaid transfer event")
         entry = db.scalar(select(LedgerEntry).where(LedgerEntry.provider_reference == data["reference"]))
         if entry is not None:
+            previous_status = entry.status
             if event_type == "transfer.succeeded":
                 if entry.status == TransferStatus.PENDING:
                     post_journal(
@@ -76,6 +78,16 @@ def apply_hepaid_event(event: dict, db: Session) -> tuple[bool, list[int]]:
                         None, "provider_clearing", entry.user_id, "salary", entry.amount_kobo,
                     )
                     entry.status = TransferStatus.REVERSED
+            if entry.status != previous_status:
+                record_audit(
+                    db,
+                    user_id=entry.user_id,
+                    actor_type="system",
+                    action="transfer.status_changed",
+                    resource_type="transaction",
+                    resource_id=entry.id,
+                    details={"status": entry.status.value, "provider_event_type": event_type},
+                )
             _refresh_cycle_status(db, entry.cycle_id)
 
     db.add(WebhookReceipt(provider_event_id=event_id, event_type=event_type))

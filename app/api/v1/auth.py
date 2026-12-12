@@ -17,6 +17,7 @@ from app.core.security import (
     verify_password,
 )
 from app.models import AuthActionToken, SavingsWallet, User, Wallet
+from app.services.audit import record_audit
 from app.services.email_delivery import EmailDeliveryError, send_email
 from app.schemas.auth import (
     EmailRequest,
@@ -191,6 +192,8 @@ def login_user(
         )
 
     access_token = create_access_token(str(user.id), user.token_version)
+    record_audit(db, user_id=user.id, action="auth.login", resource_type="user", resource_id=user.id)
+    db.commit()
 
     return {
         "access_token": access_token,
@@ -249,6 +252,7 @@ def change_email(
     )).all():
         prior.consumed_at = now
     raw_token = _issue_token(db, current_user, "verify_email", EMAIL_VERIFY_TTL)
+    record_audit(db, user_id=current_user.id, action="auth.email_change_requested", resource_type="user", resource_id=current_user.id)
     db.commit()
 
     email_sent = True
@@ -302,6 +306,7 @@ def confirm_password_reset(body: PasswordResetRequest, db: Session = Depends(get
 
 @router.post("/logout")
 def logout(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    record_audit(db, user_id=current_user.id, action="auth.logout", resource_type="user", resource_id=current_user.id)
     current_user.token_version += 1
     db.commit()
     return {"logged_out": True}
@@ -325,6 +330,7 @@ def update_profile(
     current_user.country = body.country.upper()
     current_user.phone_number = body.phone_number
     current_user.expected_salary_day = body.expected_salary_day
+    record_audit(db, user_id=current_user.id, action="profile.updated", resource_type="user", resource_id=current_user.id)
     db.commit()
     db.refresh(current_user)
     return current_user

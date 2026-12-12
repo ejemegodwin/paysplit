@@ -7,6 +7,7 @@ from app.core.dependencies import get_current_user, get_email_verified_user
 from app.models import SavingsWallet, SplitRule, User, Wallet
 from app.schemas.wallet import SavingsWalletCreate, SavingsWalletResponse, SavingsWalletUpdate, WalletResponse
 from app.services.ledger import savings_wallet_balance, user_balance
+from app.services.audit import record_audit
 
 
 router = APIRouter(prefix="/wallets", tags=["Wallets"])
@@ -28,6 +29,8 @@ def _savings_wallet_response(db: Session, item: SavingsWallet) -> SavingsWalletR
 def create_savings_wallet(body: SavingsWalletCreate, db: Session = Depends(get_db), user: User = Depends(get_email_verified_user)):
     item = SavingsWallet(user_id=user.id, **body.model_dump())
     db.add(item)
+    db.flush()
+    record_audit(db, user_id=user.id, action="wallet.created", resource_type="savings_wallet", resource_id=item.id)
     db.commit()
     db.refresh(item)
     return _savings_wallet_response(db, item)
@@ -57,6 +60,7 @@ def update_savings_wallet(wallet_id: int, body: SavingsWalletUpdate, db: Session
         raise HTTPException(404, "Savings wallet not found")
     for key, value in body.model_dump(exclude_unset=True).items():
         setattr(item, key, value)
+    record_audit(db, user_id=user.id, action="wallet.updated", resource_type="savings_wallet", resource_id=item.id)
     db.commit()
     db.refresh(item)
     return _savings_wallet_response(db, item)
@@ -72,6 +76,7 @@ def archive_savings_wallet(wallet_id: int, db: Session = Depends(get_db), user: 
     if db.scalar(select(SplitRule.id).where(SplitRule.wallet_id == item.id, SplitRule.is_active.is_(True))):
         raise HTTPException(409, "Pause or delete this wallet's split rule before archiving it")
     item.is_active = False
+    record_audit(db, user_id=user.id, action="wallet.archived", resource_type="savings_wallet", resource_id=item.id)
     db.commit()
 
 

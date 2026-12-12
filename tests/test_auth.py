@@ -597,3 +597,23 @@ def test_savings_wallet_isolation_and_validation(client):
     assert client.post("/api/v1/wallets/savings", headers=owner_headers, json={
         "name": "Invalid", "category": "Crypto",
     }).status_code == 422
+
+
+def test_audit_log_records_safe_user_events_and_is_scoped(client):
+    _register(client, "audit-user@example.com")
+    _verify_email(client, "audit-user@example.com")
+    token = client.post("/api/v1/auth/login", json={
+        "email": "audit-user@example.com", "password": "TestPassword123!",
+    }).json()["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+    made = client.post("/api/v1/wallets/savings", headers=headers, json={
+        "name": "Rainy day", "category": "Emergency", "target_amount_kobo": 100000,
+    })
+    assert made.status_code == 201
+    events = client.get("/api/v1/audit/me", headers=headers)
+    assert events.status_code == 200
+    actions = {event["action"] for event in events.json()}
+    assert "auth.login" in actions
+    assert "wallet.created" in actions
+    assert all("email" not in event and "password" not in event for event in events.json())
+    assert client.get("/api/v1/audit/me", params={"limit": 101}, headers=headers).status_code == 422

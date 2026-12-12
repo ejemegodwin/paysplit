@@ -14,6 +14,7 @@ from app.core.dependencies import get_current_user, get_email_verified_user
 from app.models import Beneficiary, LedgerEntry, PayCycle, SavingsWallet, SplitRule, TransferStatus, User, Wallet
 from app.schemas.finance import BeneficiaryCreate, BeneficiaryResponse, CycleReceipt, CycleRequest, LedgerResponse, ManualRunRequest, RuleCreate, RuleResponse, SplitPreviewResponse
 from app.services.ledger import user_balance
+from app.services.audit import record_audit
 from app.services.hepaid_transfers import submit_pending_transfer
 from app.services.split_engine import build_split_plan, create_manual_split_cycle, create_split_cycle
 from app.services.statement_pdf import render_statement_pdf
@@ -64,7 +65,9 @@ def _resolve_savings_wallet(db: Session, user_id: int, body: RuleCreate) -> Rule
 
 @router.post("/beneficiaries", response_model=BeneficiaryResponse, status_code=201)
 def create_beneficiary(body: BeneficiaryCreate, db: Session = Depends(get_db), user: User = Depends(get_email_verified_user)):
-    item = Beneficiary(user_id=user.id, **body.model_dump()); db.add(item); db.commit(); db.refresh(item); return item
+    item = Beneficiary(user_id=user.id, **body.model_dump()); db.add(item); db.flush()
+    record_audit(db, user_id=user.id, action="beneficiary.created", resource_type="beneficiary", resource_id=item.id)
+    db.commit(); db.refresh(item); return item
 
 
 @router.get("/beneficiaries", response_model=list[BeneficiaryResponse])
@@ -77,6 +80,7 @@ def update_beneficiary(item_id: int, body: BeneficiaryCreate, db: Session = Depe
     item = db.scalar(select(Beneficiary).where(Beneficiary.id == item_id, Beneficiary.user_id == user.id))
     if item is None: raise HTTPException(404, "Beneficiary not found")
     for key, value in body.model_dump().items(): setattr(item, key, value)
+    record_audit(db, user_id=user.id, action="beneficiary.updated", resource_type="beneficiary", resource_id=item.id)
     db.commit(); db.refresh(item); return item
 
 
@@ -84,6 +88,7 @@ def update_beneficiary(item_id: int, body: BeneficiaryCreate, db: Session = Depe
 def delete_beneficiary(item_id: int, db: Session = Depends(get_db), user: User = Depends(get_email_verified_user)):
     item = db.scalar(select(Beneficiary).where(Beneficiary.id == item_id, Beneficiary.user_id == user.id))
     if item is None: raise HTTPException(404, "Beneficiary not found")
+    record_audit(db, user_id=user.id, action="beneficiary.deleted", resource_type="beneficiary", resource_id=item.id)
     db.delete(item); db.commit()
 
 
@@ -93,7 +98,9 @@ def create_rule(body: RuleCreate, db: Session = Depends(get_db), user: User = De
     if body.beneficiary_id is not None and db.scalar(select(Beneficiary.id).where(Beneficiary.id == body.beneficiary_id, Beneficiary.user_id == user.id)) is None:
         raise HTTPException(404, "Beneficiary not found")
     _ensure_destination_has_no_rule(db, user.id, body)
-    item = SplitRule(user_id=user.id, **body.model_dump()); db.add(item); db.commit(); db.refresh(item); return item
+    item = SplitRule(user_id=user.id, **body.model_dump()); db.add(item); db.flush()
+    record_audit(db, user_id=user.id, action="split_rule.created", resource_type="split_rule", resource_id=item.id)
+    db.commit(); db.refresh(item); return item
 
 
 @router.get("/rules", response_model=list[RuleResponse])
@@ -110,6 +117,7 @@ def update_rule(item_id: int, body: RuleCreate, db: Session = Depends(get_db), u
         raise HTTPException(404, "Beneficiary not found")
     _ensure_destination_has_no_rule(db, user.id, body, exclude_id=item.id)
     for key, value in body.model_dump().items(): setattr(item, key, value)
+    record_audit(db, user_id=user.id, action="split_rule.updated", resource_type="split_rule", resource_id=item.id)
     db.commit(); db.refresh(item); return item
 
 
@@ -117,6 +125,7 @@ def update_rule(item_id: int, body: RuleCreate, db: Session = Depends(get_db), u
 def delete_rule(item_id: int, db: Session = Depends(get_db), user: User = Depends(get_email_verified_user)):
     item = db.scalar(select(SplitRule).where(SplitRule.id == item_id, SplitRule.user_id == user.id))
     if item is None: raise HTTPException(404, "Split rule not found")
+    record_audit(db, user_id=user.id, action="split_rule.deleted", resource_type="split_rule", resource_id=item.id)
     db.delete(item); db.commit()
 
 
@@ -140,6 +149,8 @@ def execute_cycle(body: CycleRequest, db: Session = Depends(get_db), user: User 
     try: db.commit()
     except IntegrityError:
         db.rollback(); raise HTTPException(409, "Pay cycle has already been processed")
+    record_audit(db, user_id=user.id, actor_type="user", action="split.simulated", resource_type="pay_cycle", resource_id=rows[0].cycle_id if rows else None)
+    db.commit()
     for row in rows: db.refresh(row)
     return rows
 
@@ -187,6 +198,7 @@ def run_manual_split(
         raise HTTPException(403, "KYC verification is required to execute a split")
     try:
         rows = create_manual_split_cycle(db, user, body.cycle_key)
+        record_audit(db, user_id=user.id, action="split.run_now", resource_type="pay_cycle", resource_id=rows[0].cycle_id if rows else None)
         db.commit()
     except IntegrityError:
         db.rollback()
