@@ -43,7 +43,18 @@ def get_current_user(
         select(User).where(User.id == user_id)
     )
 
-    if user is None or not user.is_active:
+    if user is None or not user.is_active or payload.get("ver", 0) != user.token_version:
         raise credentials_exception
 
+    return user
+
+
+def get_email_verified_user(
+    user: User = Depends(get_current_user),
+) -> User:
+    if not user.email_verified:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Verify your email before continuing onboarding",
+        )
     return user

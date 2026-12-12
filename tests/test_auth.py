@@ -1,4 +1,7 @@
 import pytest
+import re
+import calendar
+from datetime import date
 
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
@@ -7,7 +10,7 @@ from sqlalchemy.pool import StaticPool
 
 from app.core.database import Base, get_db
 from app.main import app
-from app.models import LedgerPosting, User, Wallet
+from app.models import AuthActionToken, LedgerPosting, User, Wallet
 
 
 # Create a separate in-memory database for testing.
@@ -24,6 +27,32 @@ TestingSessionLocal = sessionmaker(
     autoflush=False,
     autocommit=False,
 )
+TEST_EMAILS = []
+
+
+def _registration_payload(email, password="TestPassword123!"):
+    return {
+        "first_name": "Test",
+        "last_name": "User",
+        "email": email,
+        "password": password,
+    }
+
+
+def _register(client, email, password="TestPassword123!"):
+    return client.post("/api/v1/auth/register", json=_registration_payload(email, password))
+
+
+def _verification_token(email, purpose="Verify"):
+    message = next(item for item in reversed(TEST_EMAILS) if item["recipient"] == email and purpose in item["subject"])
+    return re.search(r"One-time token: ([A-Za-z0-9_-]+)", message["body"]).group(1)
+
+
+def _verify_email(client, email):
+    token = _verification_token(email)
+    response = client.post("/api/v1/auth/verify-email", json={"token": token})
+    assert response.status_code == 200
+    return response
 
 
 def override_get_db():
@@ -36,7 +65,12 @@ def override_get_db():
 
 
 @pytest.fixture
-def client():
+def client(monkeypatch):
+    TEST_EMAILS.clear()
+    monkeypatch.setattr(
+        "app.api.v1.auth.send_email",
+        lambda recipient, subject, body: TEST_EMAILS.append({"recipient": recipient, "subject": subject, "body": body}),
+    )
     Base.metadata.create_all(bind=test_engine)
     app.dependency_overrides[get_db] = override_get_db
 
@@ -48,16 +82,13 @@ def client():
 
 
 def test_register_user(client):
-    response = client.post(
-        "/api/v1/auth/register",
-        json={
-            "email": "test@example.com",
-            "password": "TestPassword123!",
-        },
-    )
+    response = _register(client, "test@example.com")
 
     assert response.status_code == 201
     assert response.json()["email"] == "test@example.com"
+    assert response.json()["first_name"] == "Test"
+    assert response.json()["email_verified"] is False
+    assert response.json()["verification_email_sent"] is True
     assert "hashed_password" not in response.json()
 
     # Verify that registration automatically created a wallet.
@@ -72,10 +103,7 @@ def test_register_user(client):
         db.close()
 
 def test_duplicate_email_registration(client):
-    user_data = {
-        "email": "test@example.com",
-        "password": "TestPassword123!",
-    }
+    user_data = _registration_payload("test@example.com")
 
     client.post("/api/v1/auth/register", json=user_data)
 
@@ -88,13 +116,7 @@ def test_duplicate_email_registration(client):
 
 
 def test_login_user(client):
-    client.post(
-        "/api/v1/auth/register",
-        json={
-            "email": "test@example.com",
-            "password": "TestPassword123!",
-        },
-    )
+    _register(client, "test@example.com")
 
     response = client.post(
         "/api/v1/auth/login",
@@ -107,16 +129,141 @@ def test_login_user(client):
     assert response.status_code == 200
     assert "access_token" in response.json()
     assert response.json()["token_type"] == "bearer"
+    assert response.json()["email_verified"] is False
+
+
+def test_email_verification_and_profile_setup(client):
+    _register(client, "verify@example.com")
+    token = _verification_token("verify@example.com")
+
+    db = TestingSessionLocal()
+    try:
+        stored = db.query(AuthActionToken).first()
+        assert stored is not None
+        assert stored.token_hash != token
+    finally:
+        db.close()
+
+    verified = client.post("/api/v1/auth/verify-email", json={"token": token})
+    assert verified.status_code == 200
+    assert verified.json()["email_verified"] is True
+    assert client.post("/api/v1/auth/verify-email", json={"token": token}).status_code == 400
+
+    access = client.post("/api/v1/auth/login", json={
+        "email": "verify@example.com", "password": "TestPassword123!",
+    }).json()["access_token"]
+    profile = client.put("/api/v1/auth/profile", headers={"Authorization": f"Bearer {access}"}, json={
+        "country": "ng", "phone_number": "+2348012345678", "expected_salary_day": 31,
+    })
+    assert profile.status_code == 200
+    assert profile.json()["country"] == "NG"
+    assert profile.json()["expected_salary_day"] == 31
+    schedule = client.get("/api/v1/auth/salary-schedule", headers={"Authorization": f"Bearer {access}"})
+    assert schedule.status_code == 200
+    assert schedule.json()["is_estimate"] is True
+    assert schedule.json()["next_expected_salary_date"] == schedule.json()["next_expected_split_date"]
+    expected_date = date.fromisoformat(schedule.json()["next_expected_salary_date"])
+    assert expected_date.day == min(31, calendar.monthrange(expected_date.year, expected_date.month)[1])
+
+
+def test_email_change_reauthenticates_and_verifies_new_address(client):
+    _register(client, "placeholder@example.com")
+    token = client.post("/api/v1/auth/login", json={
+        "email": "placeholder@example.com", "password": "TestPassword123!",
+    }).json()["access_token"]
+    changed = client.post("/api/v1/auth/email/change", headers={
+        "Authorization": f"Bearer {token}",
+    }, json={
+        "new_email": "real-inbox@example.com",
+        "current_password": "TestPassword123!",
+    })
+    assert changed.status_code == 200
+    assert changed.json()["verification_email_sent"] is True
+    assert changed.json()["reauthentication_required"] is True
+    assert TEST_EMAILS[-1]["recipient"] == "real-inbox@example.com"
+    assert client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {token}"}).status_code == 401
+
+    new_token = client.post("/api/v1/auth/login", json={
+        "email": "real-inbox@example.com", "password": "TestPassword123!",
+    }).json()["access_token"]
+    assert client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {new_token}"}).json()["email_verified"] is False
+    assert client.post("/api/v1/auth/verify-email", json={
+        "token": _verification_token("real-inbox@example.com"),
+    }).json()["email_verified"] is True
+
+
+def test_password_reset_uses_one_time_token(client):
+    _register(client, "reset@example.com")
+    old_access_token = client.post("/api/v1/auth/login", json={
+        "email": "reset@example.com", "password": "TestPassword123!",
+    }).json()["access_token"]
+    request = client.post("/api/v1/auth/password-reset/request", json={"email": "reset@example.com"})
+    assert request.status_code == 202
+    token = _verification_token("reset@example.com", purpose="Reset")
+
+    reset = client.post("/api/v1/auth/password-reset/confirm", json={
+        "token": token, "new_password": "NewPassword456!",
+    })
+    assert reset.status_code == 200
+    assert client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {old_access_token}"}).status_code == 401
+    assert client.post("/api/v1/auth/password-reset/confirm", json={
+        "token": token, "new_password": "NewPassword456!",
+    }).status_code == 400
+    assert client.post("/api/v1/auth/login", json={
+        "email": "reset@example.com", "password": "TestPassword123!",
+    }).status_code == 401
+    assert client.post("/api/v1/auth/login", json={
+        "email": "reset@example.com", "password": "NewPassword456!",
+    }).status_code == 200
+
+
+def test_logout_revokes_current_access_token(client):
+    _register(client, "logout@example.com")
+    token = client.post("/api/v1/auth/login", json={
+        "email": "logout@example.com", "password": "TestPassword123!",
+    }).json()["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+    assert client.post("/api/v1/auth/logout", headers=headers).status_code == 200
+    assert client.get("/api/v1/auth/me", headers=headers).status_code == 401
+
+
+def test_unverified_email_cannot_edit_profile_or_create_financial_configuration(client):
+    _register(client, "pending-email@example.com")
+    token = client.post("/api/v1/auth/login", json={
+        "email": "pending-email@example.com", "password": "TestPassword123!",
+    }).json()["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+
+    profile = client.put("/api/v1/auth/profile", headers=headers, json={
+        "country": "NG", "phone_number": "+2348012345678", "expected_salary_day": 25,
+    })
+    beneficiary = client.post("/api/v1/beneficiaries", headers=headers, json={
+        "name": "Recipient", "bank_code": "001", "account_number": "1234567890",
+    })
+    kyc = client.post("/api/v1/kyc/start", headers=headers, json={"verification_type": "NIN"})
+    assert profile.status_code == 403
+    assert beneficiary.status_code == 403
+    assert kyc.status_code == 403
+
+
+def test_registration_reports_email_delivery_failure_without_losing_account(client, monkeypatch):
+    from app.services.email_delivery import EmailDeliveryError
+
+    def fail_delivery(*_args, **_kwargs):
+        raise EmailDeliveryError("unavailable")
+
+    monkeypatch.setattr("app.api.v1.auth.send_email", fail_delivery)
+    response = _register(client, "mail-failure@example.com")
+    assert response.status_code == 201
+    assert response.json()["verification_email_sent"] is False
+    login = client.post("/api/v1/auth/login", json={
+        "email": "mail-failure@example.com", "password": "TestPassword123!",
+    })
+    assert login.status_code == 200
 
 
 def test_login_with_wrong_password(client):
-    client.post(
-        "/api/v1/auth/register",
-        json={
-            "email": "test@example.com",
-            "password": "TestPassword123!",
-        },
-    )
+    _register(client, "test@example.com")
 
     response = client.post(
         "/api/v1/auth/login",
@@ -130,13 +277,7 @@ def test_login_with_wrong_password(client):
 
 
 def test_access_profile_with_token(client):
-    client.post(
-        "/api/v1/auth/register",
-        json={
-            "email": "test@example.com",
-            "password": "TestPassword123!",
-        },
-    )
+    _register(client, "test@example.com")
 
     login_response = client.post(
         "/api/v1/auth/login",
@@ -164,10 +305,8 @@ def test_access_profile_without_token(client):
 
 
 def test_split_cycle_obeys_priority_and_skips_unaffordable_rules(client):
-    client.post("/api/v1/auth/register", json={
-        "email": "split@example.com",
-        "password": "TestPassword123!",
-    })
+    _register(client, "split@example.com")
+    _verify_email(client, "split@example.com")
     token = client.post("/api/v1/auth/login", json={
         "email": "split@example.com",
         "password": "TestPassword123!",
@@ -256,8 +395,7 @@ def test_split_cycle_obeys_priority_and_skips_unaffordable_rules(client):
     assert pdf_statement.content.startswith(b"%PDF-1.4")
 
     client.post("/api/v1/auth/register", json={
-        "email": "other-user@example.com",
-        "password": "TestPassword123!",
+        **_registration_payload("other-user@example.com"),
     })
     other_token = client.post("/api/v1/auth/login", json={
         "email": "other-user@example.com",
@@ -291,10 +429,8 @@ def test_split_cycle_obeys_priority_and_skips_unaffordable_rules(client):
 
 
 def test_unverified_cycle_skips_external_transfer_for_kyc(client):
-    client.post("/api/v1/auth/register", json={
-        "email": "unverified-split@example.com",
-        "password": "TestPassword123!",
-    })
+    _register(client, "unverified-split@example.com")
+    _verify_email(client, "unverified-split@example.com")
     token = client.post("/api/v1/auth/login", json={
         "email": "unverified-split@example.com",
         "password": "TestPassword123!",
@@ -321,13 +457,7 @@ def test_unverified_cycle_skips_external_transfer_for_kyc(client):
 
 def test_get_my_wallet(client):
     # Register a user (wallet should be created automatically).
-    client.post(
-        "/api/v1/auth/register",
-        json={
-            "email": "wallet@example.com",
-            "password": "TestPassword123!",
-        },
-    )
+    _register(client, "wallet@example.com")
 
     # Log in to obtain an access token.
     login_response = client.post(

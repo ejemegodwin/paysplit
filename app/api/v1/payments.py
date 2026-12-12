@@ -22,6 +22,8 @@ def create_collection_account(
     existing = db.scalar(select(CollectionAccount).where(CollectionAccount.user_id == user.id))
     if existing:
         return existing
+    if not user.email_verified:
+        raise HTTPException(403, "Verify your email before provisioning a salary collection account")
     if not user.is_kyc_verified:
         raise HTTPException(403, "KYC verification is required before provisioning a salary collection account")
     if not settings.HEPAID_SECRET_KEY:

@@ -10,7 +10,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.database import get_db
-from app.core.dependencies import get_current_user
+from app.core.dependencies import get_current_user, get_email_verified_user
 from app.models import Beneficiary, LedgerEntry, PayCycle, SplitRule, TransferStatus, User, Wallet
 from app.schemas.finance import BeneficiaryCreate, BeneficiaryResponse, CycleReceipt, CycleRequest, LedgerResponse, RuleCreate, RuleResponse
 from app.services.split_engine import create_split_cycle
@@ -38,7 +38,7 @@ def _ensure_destination_has_no_rule(db: Session, user_id: int, body: RuleCreate,
 
 
 @router.post("/beneficiaries", response_model=BeneficiaryResponse, status_code=201)
-def create_beneficiary(body: BeneficiaryCreate, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+def create_beneficiary(body: BeneficiaryCreate, db: Session = Depends(get_db), user: User = Depends(get_email_verified_user)):
     item = Beneficiary(user_id=user.id, **body.model_dump()); db.add(item); db.commit(); db.refresh(item); return item
 
 
@@ -48,7 +48,7 @@ def list_beneficiaries(db: Session = Depends(get_db), user: User = Depends(get_c
 
 
 @router.put("/beneficiaries/{item_id}", response_model=BeneficiaryResponse)
-def update_beneficiary(item_id: int, body: BeneficiaryCreate, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+def update_beneficiary(item_id: int, body: BeneficiaryCreate, db: Session = Depends(get_db), user: User = Depends(get_email_verified_user)):
     item = db.scalar(select(Beneficiary).where(Beneficiary.id == item_id, Beneficiary.user_id == user.id))
     if item is None: raise HTTPException(404, "Beneficiary not found")
     for key, value in body.model_dump().items(): setattr(item, key, value)
@@ -56,14 +56,14 @@ def update_beneficiary(item_id: int, body: BeneficiaryCreate, db: Session = Depe
 
 
 @router.delete("/beneficiaries/{item_id}", status_code=204)
-def delete_beneficiary(item_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+def delete_beneficiary(item_id: int, db: Session = Depends(get_db), user: User = Depends(get_email_verified_user)):
     item = db.scalar(select(Beneficiary).where(Beneficiary.id == item_id, Beneficiary.user_id == user.id))
     if item is None: raise HTTPException(404, "Beneficiary not found")
     db.delete(item); db.commit()
 
 
 @router.post("/rules", response_model=RuleResponse, status_code=201)
-def create_rule(body: RuleCreate, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+def create_rule(body: RuleCreate, db: Session = Depends(get_db), user: User = Depends(get_email_verified_user)):
     if body.beneficiary_id is not None and db.scalar(select(Beneficiary.id).where(Beneficiary.id == body.beneficiary_id, Beneficiary.user_id == user.id)) is None:
         raise HTTPException(404, "Beneficiary not found")
     _ensure_destination_has_no_rule(db, user.id, body)
@@ -76,7 +76,7 @@ def list_rules(db: Session = Depends(get_db), user: User = Depends(get_current_u
 
 
 @router.put("/rules/{item_id}", response_model=RuleResponse)
-def update_rule(item_id: int, body: RuleCreate, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+def update_rule(item_id: int, body: RuleCreate, db: Session = Depends(get_db), user: User = Depends(get_email_verified_user)):
     item = db.scalar(select(SplitRule).where(SplitRule.id == item_id, SplitRule.user_id == user.id))
     if item is None: raise HTTPException(404, "Split rule not found")
     if body.beneficiary_id is not None and db.scalar(select(Beneficiary.id).where(Beneficiary.id == body.beneficiary_id, Beneficiary.user_id == user.id)) is None:
@@ -87,7 +87,7 @@ def update_rule(item_id: int, body: RuleCreate, db: Session = Depends(get_db), u
 
 
 @router.delete("/rules/{item_id}", status_code=204)
-def delete_rule(item_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+def delete_rule(item_id: int, db: Session = Depends(get_db), user: User = Depends(get_email_verified_user)):
     item = db.scalar(select(SplitRule).where(SplitRule.id == item_id, SplitRule.user_id == user.id))
     if item is None: raise HTTPException(404, "Split rule not found")
     db.delete(item); db.commit()
@@ -100,7 +100,7 @@ def delete_rule(item_id: int, db: Session = Depends(get_db), user: User = Depend
     summary="Run a local salary-cycle simulation",
     description="Development-only shortcut. Production salary cycles are created from confirmed provider credits.",
 )
-def execute_cycle(body: CycleRequest, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+def execute_cycle(body: CycleRequest, db: Session = Depends(get_db), user: User = Depends(get_email_verified_user)):
     if settings.APP_ENV.lower() not in {"development", "dev", "test"}:
         raise HTTPException(403, "Local salary simulation is disabled outside development")
     rows = create_split_cycle(

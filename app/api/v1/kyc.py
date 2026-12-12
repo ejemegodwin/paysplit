@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.database import get_db
-from app.core.dependencies import get_current_user
+from app.core.dependencies import get_email_verified_user
 from app.models import KYCStatus, KYCVerification, User
 from app.schemas.kyc import KYCSubmission, KYCStartResponse
 
@@ -22,7 +22,7 @@ router = APIRouter(prefix="/kyc", tags=["KYC"])
 def start_kyc_verification(
     submission: KYCSubmission,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_email_verified_user),
 ):
     if not settings.DOJAH_FLOW_URL:
         raise HTTPException(

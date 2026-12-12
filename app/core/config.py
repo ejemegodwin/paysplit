@@ -14,6 +14,13 @@ class Settings(BaseSettings):
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
 
+    SMTP_HOST: str = "smtp.zeptomail.com"
+    SMTP_PORT: int = 465
+    SMTP_USERNAME: str = "emailapikey"
+    SMTP_PASSWORD: str = ""
+    SMTP_FROM_EMAIL: str = "no-reply@talentnation.ai"
+    SMTP_USE_SSL: bool = True
+
     DOJAH_APP_ID: str = ""
     DOJAH_PUBLIC_KEY: str = ""
     DOJAH_PRIVATE_KEY: str = ""

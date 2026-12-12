@@ -19,7 +19,7 @@ SQLite is used by default. Set `DATABASE_URL` for PostgreSQL. Copy `.env.example
 
 ## Implemented flows
 
-- Register, login, and inspect the authenticated profile (`/api/v1/auth`). Passwords are hashed and protected routes require a bearer token.
+- Register with name/email/password, log in, verify or change email, request a password reset, and update country, E.164 phone number and expected monthly salary day (`/api/v1/auth`). `GET /api/v1/auth/salary-schedule` computes the next expected salary/split dates as estimates; expected dates never trigger transfers. One-time action tokens are stored hashed; verification/reset emails use SMTP. Profile and financial-configuration writes require a verified email.
 - Start Dojah KYC and receive signed Dojah webhook results (`/api/v1/kyc`, `/api/v1/webhooks/dojah/kyc`). Configure Dojah sandbox credentials and webhook secret to enable it.
 - Provision and retrieve a HePaid test collection account (`POST/GET /api/v1/payments/collection-account`). It uses synthetic test customer details and requires a provider-approved synthetic BVN or NIN in `HEPAID_TEST_IDENTITY_TYPE` and `HEPAID_TEST_IDENTITY_NUMBER`; do not enter real identity data. Configure a HePaid webhook at `/api/v1/webhooks/hepaid` if console access is available.
 - Manage owned beneficiaries and fixed/percentage rules (`/api/v1/beneficiaries`, `/api/v1/rules`). Fixed values use kobo; percentages use basis points (10000 = 100%). Rules have priorities 1–10, execute in priority order, and reject duplicate destinations. Savings allocations move into a separately tracked savings balance.
@@ -31,7 +31,7 @@ SQLite is used by default. Set `DATABASE_URL` for PostgreSQL. Copy `.env.example
 
 ## Required integrations and remaining assessment work
 
-The HePaid API credential supplied with the assessment was validated against its test environment. The separate HePaid webhook signing secret is still required to accept webhook events; the polling worker is the available fallback. Transactional email, durable background-job infrastructure, password reset/session revocation, and live deployment still need configuration or implementation.
+The HePaid API credential supplied with the assessment was validated against its test environment. The separate HePaid webhook signing secret is still required to accept webhook events; the polling worker is the available fallback. SMTP credentials must be configured for verification/reset emails. Durable background-job infrastructure, session revocation, and live deployment still need implementation or configuration.
 
 Set the following environment values for Dojah KYC and HePaid sandbox payments:
 
@@ -42,6 +42,12 @@ DOJAH_PRIVATE_KEY=
 DOJAH_WIDGET_ID=
 DOJAH_FLOW_URL=
 DOJAH_WEBHOOK_SECRET=
+SMTP_HOST=smtp.zeptomail.com
+SMTP_PORT=465
+SMTP_USERNAME=emailapikey
+SMTP_PASSWORD=
+SMTP_FROM_EMAIL=no-reply@talentnation.ai
+SMTP_USE_SSL=true
 HEPAID_SECRET_KEY=
 HEPAID_BASE_URL=https://hepaid-be-dev-14573850302.europe-west1.run.app/v1
 HEPAID_WEBHOOK_SECRET=
