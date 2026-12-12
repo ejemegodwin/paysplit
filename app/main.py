@@ -1,7 +1,11 @@
 from fastapi import FastAPI
+from fastapi.responses import JSONResponse
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.api.v1.auth import router as auth_router
 from app.core.config import settings
+from app.core.database import engine
 
 from app.api.v1.webhooks import router as webhook_router
 from app.api.v1.kyc import router as kyc_router
@@ -47,3 +51,21 @@ def health_check():
         "status": "healthy",
         "environment": settings.APP_ENV,
     }
+
+
+@app.get(
+    "/ready",
+    tags=["Health"],
+    responses={503: {"description": "Database is unavailable"}},
+)
+def readiness_check():
+    """Report ready only when the API can reach its configured database."""
+    try:
+        with engine.connect() as connection:
+            connection.execute(text("SELECT 1"))
+    except SQLAlchemyError:
+        return JSONResponse(
+            status_code=503,
+            content={"status": "not_ready", "dependencies": {"database": "unavailable"}},
+        )
+    return {"status": "ready", "dependencies": {"database": "available"}}
