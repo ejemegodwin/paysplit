@@ -454,6 +454,50 @@ def test_unverified_cycle_skips_external_transfer_for_kyc(client):
     assert allocation["status"] == "skipped"
     assert allocation["reason"] == "kyc_required"
     assert client.get("/api/v1/wallets/me", headers=headers).json()["balance_kobo"] == 100000
+    preview = client.get("/api/v1/cycles/preview", headers=headers)
+    assert preview.status_code == 200
+    assert preview.json()["execution_allowed"] is False
+    assert preview.json()["block_reason"] == "kyc_required"
+
+
+def test_manual_run_uses_unallocated_ledger_funds_without_new_income(client):
+    _register(client, "manual-run@example.com")
+    _verify_email(client, "manual-run@example.com")
+    token = client.post("/api/v1/auth/login", json={
+        "email": "manual-run@example.com", "password": "TestPassword123!",
+    }).json()["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+    db = TestingSessionLocal()
+    try:
+        db.query(User).filter(User.email == "manual-run@example.com").update({User.is_kyc_verified: True})
+        db.commit()
+    finally:
+        db.close()
+
+    salary = client.post("/api/v1/cycles/execute", headers=headers, json={
+        "cycle_key": "manual-source-salary", "amount_kobo": 100000,
+    })
+    assert salary.status_code == 201
+    client.post("/api/v1/rules", headers=headers, json={
+        "name": "Emergency savings", "kind": "fixed", "amount": 40000,
+        "priority": 1, "is_savings": True,
+    })
+
+    preview = client.get("/api/v1/cycles/preview", headers=headers)
+    assert preview.status_code == 200
+    assert preview.json()["eligible_amount_kobo"] == 100000
+    assert preview.json()["estimated_allocations"][0]["requested_amount_kobo"] == 40000
+    assert preview.json()["estimated_remaining_kobo"] == 60000
+
+    run = client.post("/api/v1/cycles/run-now", headers=headers, json={"cycle_key": "manual-run-1"})
+    assert run.status_code == 201
+    assert run.json()["execution_type"] == "manual"
+    assert all(item["direction"] != "income" for item in run.json()["entries"])
+    assert client.get("/api/v1/wallets/me", headers=headers).json()["balance_kobo"] == 60000
+    assert client.get("/api/v1/wallets/me", headers=headers).json()["savings_balance_kobo"] == 40000
+    assert client.post("/api/v1/cycles/run-now", headers=headers, json={
+        "cycle_key": "manual-run-1",
+    }).status_code == 409
 
 def test_get_my_wallet(client):
     # Register a user (wallet should be created automatically).

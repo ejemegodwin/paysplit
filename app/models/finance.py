@@ -78,6 +78,7 @@ class PayCycle(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     cycle_key: Mapped[str] = mapped_column(String(80), nullable=False)
     amount_kobo: Mapped[int] = mapped_column(Integer, nullable=False)
+    execution_type: Mapped[str] = mapped_column(String(20), default="automatic", server_default="automatic", nullable=False)
     status: Mapped[str] = mapped_column(String(20), default="completed", nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 

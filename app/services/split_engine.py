@@ -3,60 +3,19 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models import Beneficiary, LedgerEntry, PayCycle, RuleKind, SplitRule, TransferStatus, User, Wallet
-from app.services.ledger import post_journal
+from app.services.ledger import post_journal, user_balance
 
 
-def create_split_cycle(
-    db: Session,
-    user: User,
-    cycle_key: str,
-    amount_kobo: int,
-    provider_reference: str | None = None,
-) -> list[LedgerEntry]:
-    if db.scalar(select(PayCycle.id).where(PayCycle.user_id == user.id, PayCycle.cycle_key == cycle_key)):
-        raise HTTPException(409, "Pay cycle has already been processed")
+def build_split_plan(db: Session, user: User, amount_kobo: int) -> tuple[list[SplitRule], list[dict], int]:
     rules = db.scalars(select(SplitRule).where(
         SplitRule.user_id == user.id,
         SplitRule.is_active.is_(True),
     ).order_by(SplitRule.priority, SplitRule.id)).all()
-    if not user.is_kyc_verified and amount_kobo > 10_000_000:
-        raise HTTPException(403, "Unverified account limit is NGN 100,000 per pay-in")
-    wallet = db.scalar(select(Wallet).where(Wallet.user_id == user.id).with_for_update())
-    if wallet is None:
-        raise HTTPException(404, "Wallet not found")
-    cycle = PayCycle(
-        user_id=user.id,
-        cycle_key=cycle_key,
-        amount_kobo=amount_kobo,
-        status="processing" if any(not r.is_savings for r in rules) else "completed",
-    )
-    db.add(cycle)
-    db.flush()
-    entries = [LedgerEntry(
-        user_id=user.id,
-        cycle_id=cycle.id,
-        amount_kobo=amount_kobo,
-        direction="income",
-        source_name="Local salary simulation" if (provider_reference or "").startswith("local-simulation:") else "Salary payer",
-        source_detail=provider_reference,
-        destination_name="Salary account",
-        destination_detail="PaySplit collection account",
-        status=TransferStatus.COMPLETED,
-        provider_reference=provider_reference,
-    )]
-    db.add(entries[0])
-    db.flush()
-    post_journal(
-        db, entries[0], f"ledger-entry:{entries[0].id}:received",
-        None, "provider_clearing", user.id, "salary", amount_kobo,
-    )
     available = amount_kobo
-    successful_allocations = 0
-    skipped_allocations = 0
-    has_pending_transfer = False
+    plan = []
     for rule in rules:
-        amount = rule.amount if rule.kind == RuleKind.FIXED else amount_kobo * rule.amount // 10000
-        if amount <= 0:
+        requested = rule.amount if rule.kind == RuleKind.FIXED else amount_kobo * rule.amount // 10000
+        if requested <= 0:
             continue
         beneficiary = db.scalar(select(Beneficiary).where(Beneficiary.id == rule.beneficiary_id)) if rule.beneficiary_id else None
         if rule.is_savings:
@@ -68,26 +27,122 @@ def create_split_cycle(
         else:
             destination_name = rule.name
             destination_detail = "Beneficiary unavailable"
-        skip_reason = None
+
+        reason = None
         if not user.is_kyc_verified and not rule.is_savings:
-            skip_reason = "kyc_required"
+            reason = "kyc_required"
         elif not rule.is_savings and beneficiary is None:
-            skip_reason = "beneficiary_unavailable"
-        elif amount > available:
-            skip_reason = "insufficient_funds"
-        if skip_reason:
+            reason = "beneficiary_unavailable"
+        elif requested > available:
+            reason = "insufficient_funds"
+
+        plan.append({
+            "rule": rule,
+            "beneficiary": beneficiary,
+            "requested": requested,
+            "available": available,
+            "reason": reason,
+            "destination_name": destination_name,
+            "destination_detail": destination_detail,
+        })
+        if reason is None:
+            available -= requested
+    return rules, plan, available
+
+
+def create_split_cycle(
+    db: Session,
+    user: User,
+    cycle_key: str,
+    amount_kobo: int,
+    provider_reference: str | None = None,
+) -> list[LedgerEntry]:
+    execution_type = "simulation" if (provider_reference or "").startswith("local-simulation:") else "automatic"
+    return _execute_cycle(db, user, cycle_key, amount_kobo, provider_reference, execution_type, record_income=True)
+
+
+def create_manual_split_cycle(db: Session, user: User, cycle_key: str) -> list[LedgerEntry]:
+    return _execute_cycle(db, user, cycle_key, None, None, "manual", record_income=False)
+
+
+def _execute_cycle(
+    db: Session,
+    user: User,
+    cycle_key: str,
+    amount_kobo: int | None,
+    provider_reference: str | None,
+    execution_type: str,
+    *,
+    record_income: bool,
+) -> list[LedgerEntry]:
+    if db.scalar(select(PayCycle.id).where(PayCycle.user_id == user.id, PayCycle.cycle_key == cycle_key)):
+        raise HTTPException(409, "Pay cycle has already been processed")
+    wallet = db.scalar(select(Wallet).where(Wallet.user_id == user.id).with_for_update())
+    if wallet is None:
+        raise HTTPException(404, "Wallet not found")
+    if amount_kobo is None:
+        amount_kobo = user_balance(db, user.id, "salary")
+        if amount_kobo <= 0:
+            raise HTTPException(409, "No unallocated salary funds are available to split")
+
+    rules, plan, _ = build_split_plan(db, user, amount_kobo)
+    if execution_type == "manual" and not rules:
+        raise HTTPException(409, "Create an active split rule before running a split")
+    if not user.is_kyc_verified and amount_kobo > 10_000_000:
+        raise HTTPException(403, "Unverified account limit is NGN 100,000 per execution")
+
+    cycle = PayCycle(
+        user_id=user.id,
+        cycle_key=cycle_key,
+        amount_kobo=amount_kobo,
+        execution_type=execution_type,
+        status="processing",
+    )
+    db.add(cycle)
+    db.flush()
+
+    entries: list[LedgerEntry] = []
+    if record_income:
+        income = LedgerEntry(
+            user_id=user.id,
+            cycle_id=cycle.id,
+            amount_kobo=amount_kobo,
+            direction="income",
+            source_name="Local salary simulation" if (provider_reference or "").startswith("local-simulation:") else "Salary payer",
+            source_detail=provider_reference,
+            destination_name="Salary account",
+            destination_detail="PaySplit collection account",
+            status=TransferStatus.COMPLETED,
+            provider_reference=provider_reference,
+        )
+        db.add(income)
+        db.flush()
+        post_journal(
+            db, income, f"ledger-entry:{income.id}:received",
+            None, "provider_clearing", user.id, "salary", amount_kobo,
+        )
+        entries.append(income)
+
+    successful_allocations = 0
+    skipped_allocations = 0
+    has_pending_transfer = False
+    for allocation in plan:
+        rule: SplitRule = allocation["rule"]
+        amount = allocation["requested"]
+        reason = allocation["reason"]
+        if reason:
             skipped = LedgerEntry(
                 user_id=user.id,
                 cycle_id=cycle.id,
                 rule_id=rule.id,
                 amount_kobo=amount,
-                available_amount_kobo=available,
-                reason=skip_reason,
+                available_amount_kobo=allocation["available"],
+                reason=reason,
                 direction="skipped",
                 source_name="Salary account",
                 source_detail="PaySplit collection balance",
-                destination_name=destination_name,
-                destination_detail=destination_detail,
+                destination_name=allocation["destination_name"],
+                destination_detail=allocation["destination_detail"],
                 status=TransferStatus.SKIPPED,
             )
             db.add(skipped)
@@ -95,15 +150,10 @@ def create_split_cycle(
             skipped_allocations += 1
             continue
 
-        available -= amount
         successful_allocations += 1
         direction = "savings" if rule.is_savings else "transfer"
-        if rule.is_savings:
-            destination_type = "savings"
-            status = TransferStatus.COMPLETED
-        else:
-            destination_type = "payout_pending"
-            status = TransferStatus.PENDING
+        destination_type = "savings" if rule.is_savings else "payout_pending"
+        status = TransferStatus.COMPLETED if rule.is_savings else TransferStatus.PENDING
         row = LedgerEntry(
             user_id=user.id,
             cycle_id=cycle.id,
@@ -112,8 +162,8 @@ def create_split_cycle(
             direction=direction,
             source_name="Salary account",
             source_detail="PaySplit collection balance",
-            destination_name=destination_name,
-            destination_detail=destination_detail,
+            destination_name=allocation["destination_name"],
+            destination_detail=allocation["destination_detail"],
             status=status,
             provider_reference=None if rule.is_savings else f"ps-transfer-{cycle.id}-{rule.id}",
         )
@@ -121,10 +171,11 @@ def create_split_cycle(
         db.flush()
         post_journal(
             db, row, f"ledger-entry:{row.id}:allocation",
-            user.id, "salary", None if not rule.is_savings else user.id, destination_type, amount,
+            user.id, "salary", user.id if rule.is_savings else None, destination_type, amount,
         )
         entries.append(row)
         has_pending_transfer = has_pending_transfer or direction == "transfer"
+
     if has_pending_transfer:
         cycle.status = "processing"
     elif skipped_allocations and successful_allocations:

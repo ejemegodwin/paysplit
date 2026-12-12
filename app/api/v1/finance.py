@@ -2,7 +2,7 @@ import csv
 from datetime import date, datetime, time, timedelta
 from io import StringIO
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from fastapi import Query, Response
 from sqlalchemy import select
 from sqlalchemy import cast, func, or_, String as SQLString
@@ -12,8 +12,10 @@ from app.core.config import settings
 from app.core.database import get_db
 from app.core.dependencies import get_current_user, get_email_verified_user
 from app.models import Beneficiary, LedgerEntry, PayCycle, SplitRule, TransferStatus, User, Wallet
-from app.schemas.finance import BeneficiaryCreate, BeneficiaryResponse, CycleReceipt, CycleRequest, LedgerResponse, RuleCreate, RuleResponse
-from app.services.split_engine import create_split_cycle
+from app.schemas.finance import BeneficiaryCreate, BeneficiaryResponse, CycleReceipt, CycleRequest, LedgerResponse, ManualRunRequest, RuleCreate, RuleResponse, SplitPreviewResponse
+from app.services.ledger import user_balance
+from app.services.hepaid_transfers import submit_pending_transfer
+from app.services.split_engine import build_split_plan, create_manual_split_cycle, create_split_cycle
 from app.services.statement_pdf import render_statement_pdf
 
 router = APIRouter(tags=["Money movement"])
@@ -115,6 +117,75 @@ def execute_cycle(body: CycleRequest, db: Session = Depends(get_db), user: User 
         db.rollback(); raise HTTPException(409, "Pay cycle has already been processed")
     for row in rows: db.refresh(row)
     return rows
+
+
+@router.get("/cycles/preview", response_model=SplitPreviewResponse)
+def preview_manual_split(db: Session = Depends(get_db), user: User = Depends(get_email_verified_user)):
+    wallet = db.scalar(select(Wallet).where(Wallet.user_id == user.id))
+    if wallet is None:
+        raise HTTPException(404, "Wallet not found")
+    available = user_balance(db, user.id, "salary")
+    _, plan, remaining = build_split_plan(db, user, available)
+    block_reason = None
+    if not user.is_kyc_verified:
+        block_reason = "kyc_required"
+    if block_reason:
+        remaining = available
+    return SplitPreviewResponse(
+        eligible_amount_kobo=available,
+        estimated_allocations=[{
+            "rule_id": item["rule"].id,
+            "rule_name": item["rule"].name,
+            "priority": item["rule"].priority,
+            "destination_name": item["destination_name"],
+            "destination_detail": item["destination_detail"],
+            "requested_amount_kobo": item["requested"],
+            "available_amount_kobo": item["available"],
+            "status": "blocked" if block_reason else ("skipped" if item["reason"] else "ready"),
+            "reason": block_reason or item["reason"],
+        } for item in plan],
+        estimated_remaining_kobo=remaining,
+        currency=wallet.currency,
+        execution_allowed=block_reason is None,
+        block_reason=block_reason,
+    )
+
+
+@router.post("/cycles/run-now", response_model=CycleReceipt, status_code=201)
+def run_manual_split(
+    body: ManualRunRequest,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_email_verified_user),
+):
+    if not user.is_kyc_verified:
+        raise HTTPException(403, "KYC verification is required to execute a split")
+    try:
+        rows = create_manual_split_cycle(db, user, body.cycle_key)
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "Pay cycle has already been processed")
+    for row in rows:
+        db.refresh(row)
+    cycle = db.scalar(select(PayCycle).where(
+        PayCycle.user_id == user.id,
+        PayCycle.cycle_key == body.cycle_key,
+    ))
+    wallet = db.scalar(select(Wallet).where(Wallet.user_id == user.id))
+    pending_ids = [row.id for row in rows if row.direction == "transfer" and row.status == TransferStatus.PENDING]
+    for entry_id in pending_ids:
+        background_tasks.add_task(submit_pending_transfer, entry_id)
+    return CycleReceipt(
+        cycle_id=cycle.id,
+        cycle_key=cycle.cycle_key,
+        currency=wallet.currency if wallet else "NGN",
+        amount_kobo=cycle.amount_kobo,
+        status=cycle.status,
+        execution_type=cycle.execution_type,
+        created_at=cycle.created_at,
+        entries=rows,
+    )
 
 
 @router.get("/transactions", response_model=list[LedgerResponse])
@@ -294,6 +365,7 @@ def cycle_receipt(cycle_id: int, db: Session = Depends(get_db), user: User = Dep
         currency=wallet.currency if wallet else "NGN",
         amount_kobo=cycle.amount_kobo,
         status=cycle.status,
+        execution_type=cycle.execution_type,
         created_at=cycle.created_at,
         entries=entries,
     )

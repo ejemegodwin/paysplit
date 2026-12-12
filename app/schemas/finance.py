@@ -46,6 +46,31 @@ class CycleRequest(BaseModel):
     amount_kobo: int = Field(gt=0, le=10_000_000_000)
 
 
+class ManualRunRequest(BaseModel):
+    cycle_key: str = Field(min_length=1, max_length=80)
+
+
+class SplitPreviewItem(BaseModel):
+    rule_id: int
+    rule_name: str
+    priority: int
+    destination_name: str
+    destination_detail: str
+    requested_amount_kobo: int
+    available_amount_kobo: int
+    status: str
+    reason: str | None = None
+
+
+class SplitPreviewResponse(BaseModel):
+    eligible_amount_kobo: int
+    estimated_allocations: list[SplitPreviewItem]
+    estimated_remaining_kobo: int
+    currency: str = "NGN"
+    execution_allowed: bool
+    block_reason: str | None = None
+
+
 class LedgerResponse(BaseModel):
     id: int
     cycle_id: int
@@ -70,5 +95,6 @@ class CycleReceipt(BaseModel):
     currency: str
     amount_kobo: int
     status: str
+    execution_type: str
     created_at: datetime
     entries: list[LedgerResponse]
