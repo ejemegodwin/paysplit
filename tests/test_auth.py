@@ -10,7 +10,7 @@ from sqlalchemy.pool import StaticPool
 
 from app.core.database import Base, get_db
 from app.main import app
-from app.models import AdminUser, AuthActionToken, LedgerPosting, User, Wallet
+from app.models import AdminUser, AuthActionToken, CollectionAccount, LedgerPosting, User, Wallet
 from app.core.security import hash_password
 
 
@@ -702,6 +702,33 @@ def test_admin_auth_is_separate_and_admin_overview_is_protected(client):
     assert admin_audit.status_code == 200
     assert admin_audit.json()[0]["resource_id"] == "1"
 
+    ineligible = client.post("/api/v1/admin/simulated-payins", headers=admin_headers, json={
+        "user_id": 1, "cycle_key": "admin-pay-in-unprovisioned", "amount_kobo": 80000,
+    })
+    assert ineligible.status_code == 409
+    db = TestingSessionLocal()
+    try:
+        customer = db.query(User).filter(User.id == 1).one()
+        customer.is_kyc_verified = True
+        db.add(CollectionAccount(
+            user_id=customer.id,
+            provider_reference="test-collection-ref",
+            provider_account_id="test-provider-account",
+            account_number="0123456789",
+            bank_code="001",
+            bank_name="Test Bank",
+            account_name="Test User",
+        ))
+        db.commit()
+    finally:
+        db.close()
+    simulated = client.post("/api/v1/admin/simulated-payins", headers=admin_headers, json={
+        "user_id": 1, "cycle_key": "admin-pay-in-simulated", "amount_kobo": 80000,
+    })
+    assert simulated.status_code == 201
+    assert simulated.json()["execution_type"] == "simulation"
+    assert simulated.json()["entries"][0]["direction"] == "income"
+
     customer_token = client.post("/api/v1/auth/login", json={
         "email": "customer@example.com", "password": "TestPassword123!",
     }).json()["access_token"]
@@ -711,7 +738,7 @@ def test_admin_auth_is_separate_and_admin_overview_is_protected(client):
     assert salary.status_code == 201
     salary_rows = client.get("/api/v1/admin/salary-transactions", headers=admin_headers, params={"user_id": 1})
     assert salary_rows.status_code == 200
-    assert salary_rows.json()["total"] == 1
+    assert salary_rows.json()["total"] == 2
     assert salary_rows.json()["items"][0]["amount_kobo"] == 50000
     assert client.get("/api/v1/admin/salary-transactions", headers=admin_headers, params={
         "from_date": "2026-12-15", "to_date": "2026-12-01",

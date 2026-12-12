@@ -3,14 +3,18 @@ from datetime import date, datetime, time, timedelta
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.core.database import get_db
 from app.core.dependencies import get_current_admin
 from app.core.security import create_access_token, verify_password
 from app.models import AdminUser, AuditEvent, Beneficiary, CollectionAccount, KYCVerification, LedgerEntry, PayCycle, SavingsWallet, SplitRule, TransferStatus, User
 from app.services.audit import record_audit
 from app.schemas.admin import AdminProfileUpdate, AdminPasswordChange
+from app.schemas.finance import CycleReceipt
+from app.services.split_engine import create_split_cycle
 
 
 router = APIRouter(prefix="/admin", tags=["Administration"])
@@ -19,6 +23,12 @@ router = APIRouter(prefix="/admin", tags=["Administration"])
 class AdminLogin(BaseModel):
     email: EmailStr
     password: str = Field(min_length=1, max_length=128)
+
+
+class AdminSimulationRequest(BaseModel):
+    user_id: int = Field(gt=0)
+    cycle_key: str = Field(min_length=1, max_length=80)
+    amount_kobo: int = Field(gt=0, le=10_000_000_000)
 
 
 @router.post("/auth/login")
@@ -85,6 +95,43 @@ def admin_overview(db: Session = Depends(get_db), _: AdminUser = Depends(get_cur
         "confirmed_salary_total_kobo": int(confirmed_salary),
         "currency": "NGN",
     }
+
+
+@router.post("/simulated-payins", response_model=CycleReceipt, status_code=201)
+def admin_simulated_payin(body: AdminSimulationRequest, db: Session = Depends(get_db), admin: AdminUser = Depends(get_current_admin)):
+    if settings.APP_ENV.lower() not in {"development", "dev", "test"}:
+        raise HTTPException(403, "Admin pay-in simulation is disabled outside development")
+    user = db.scalar(select(User).where(User.id == body.user_id))
+    if user is None:
+        raise HTTPException(404, "User not found")
+    account = db.scalar(select(CollectionAccount).where(CollectionAccount.user_id == user.id))
+    if account is None:
+        raise HTTPException(409, "User has no provisioned salary collection account")
+    if not user.is_kyc_verified:
+        raise HTTPException(403, "KYC verification is required for an admin salary pay-in")
+    try:
+        reference = f"local-simulation:admin-{admin.id}:user-{user.id}:{body.cycle_key}"
+        rows = create_split_cycle(db, user, body.cycle_key, body.amount_kobo, provider_reference=reference)
+        cycle = db.scalar(select(PayCycle).where(PayCycle.user_id == user.id, PayCycle.cycle_key == body.cycle_key))
+        record_audit(db, user_id=user.id, actor_type="admin", action="admin.salary_payin_simulated",
+                     resource_type="pay_cycle", resource_id=cycle.id,
+                     details={"admin_id": admin.id, "amount_kobo": body.amount_kobo, "mode": "local_simulation"})
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "Pay cycle has already been processed")
+    for row in rows:
+        db.refresh(row)
+    return CycleReceipt(
+        cycle_id=cycle.id,
+        cycle_key=cycle.cycle_key,
+        currency=account.currency,
+        amount_kobo=cycle.amount_kobo,
+        status=cycle.status,
+        execution_type=cycle.execution_type,
+        created_at=cycle.created_at,
+        entries=rows,
+    )
 
 
 @router.get("/users")
