@@ -155,6 +155,35 @@ def test_login_limits_repeated_failures_without_storing_email(client):
         db.close()
 
 
+def test_dashboard_combines_income_balances_schedule_and_onboarding(client):
+    _register(client, "dashboard@example.com")
+    _verify_email(client, "dashboard@example.com")
+    token = client.post("/api/v1/auth/login", json={
+        "email": "dashboard@example.com", "password": "TestPassword123!",
+    }).json()["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+    profile = client.put("/api/v1/auth/profile", headers=headers, json={
+        "country": "NG", "phone_number": "+2348012345678", "expected_salary_day": 31,
+    })
+    assert profile.status_code == 200
+    run = client.post("/api/v1/cycles/execute", headers=headers, json={
+        "cycle_key": "dashboard-salary", "amount_kobo": 100000,
+    })
+    assert run.status_code == 201
+
+    dashboard = client.get("/api/v1/dashboard/me", headers=headers)
+    assert dashboard.status_code == 200
+    body = dashboard.json()
+    assert body["salary_balance_kobo"] == 100000
+    assert body["salary_received_this_month_kobo"] == 100000
+    assert body["allocated_this_month_kobo"] == 0
+    assert body["wallet_balance_kobo"] == 0
+    assert body["expected_salary_day"] == 31
+    assert body["expected_dates_are_estimates"] is True
+    assert body["run_now_available"] is False
+    assert "complete_kyc" in body["onboarding_actions"]
+
+
 def test_email_verification_and_profile_setup(client):
     _register(client, "verify@example.com")
     token = _verification_token("verify@example.com")

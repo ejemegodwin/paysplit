@@ -2384,6 +2384,32 @@
         }
       }
     },
+    "/api/v1/dashboard/me": {
+      "get": {
+        "tags": [
+          "Dashboard"
+        ],
+        "summary": "Get Dashboard",
+        "operationId": "get_dashboard_api_v1_dashboard_me_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DashboardResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/": {
       "get": {
         "tags": [
@@ -2802,6 +2828,262 @@
           "amount_kobo"
         ],
         "title": "CycleRequest"
+      },
+      "DashboardCycle": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "cycle_key": {
+            "type": "string",
+            "title": "Cycle Key"
+          },
+          "amount_kobo": {
+            "type": "integer",
+            "title": "Amount Kobo"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "execution_type": {
+            "type": "string",
+            "title": "Execution Type"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "cycle_key",
+          "amount_kobo",
+          "status",
+          "execution_type",
+          "created_at"
+        ],
+        "title": "DashboardCycle"
+      },
+      "DashboardResponse": {
+        "properties": {
+          "currency": {
+            "type": "string",
+            "title": "Currency"
+          },
+          "salary_account": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Salary Account"
+          },
+          "salary_balance_kobo": {
+            "type": "integer",
+            "title": "Salary Balance Kobo"
+          },
+          "salary_received_this_month_kobo": {
+            "type": "integer",
+            "title": "Salary Received This Month Kobo"
+          },
+          "allocated_this_month_kobo": {
+            "type": "integer",
+            "title": "Allocated This Month Kobo"
+          },
+          "wallet_balance_kobo": {
+            "type": "integer",
+            "title": "Wallet Balance Kobo"
+          },
+          "expected_salary_day": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Salary Day"
+          },
+          "next_expected_salary_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Expected Salary Date"
+          },
+          "next_expected_split_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Expected Split Date"
+          },
+          "expected_dates_are_estimates": {
+            "type": "boolean",
+            "title": "Expected Dates Are Estimates"
+          },
+          "run_now_available": {
+            "type": "boolean",
+            "title": "Run Now Available"
+          },
+          "onboarding_actions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Onboarding Actions"
+          },
+          "wallets": {
+            "items": {
+              "$ref": "#/components/schemas/DashboardWallet"
+            },
+            "type": "array",
+            "title": "Wallets"
+          },
+          "recent_cycles": {
+            "items": {
+              "$ref": "#/components/schemas/DashboardCycle"
+            },
+            "type": "array",
+            "title": "Recent Cycles"
+          },
+          "recent_transactions": {
+            "items": {
+              "$ref": "#/components/schemas/DashboardTransaction"
+            },
+            "type": "array",
+            "title": "Recent Transactions"
+          }
+        },
+        "type": "object",
+        "required": [
+          "currency",
+          "salary_account",
+          "salary_balance_kobo",
+          "salary_received_this_month_kobo",
+          "allocated_this_month_kobo",
+          "wallet_balance_kobo",
+          "expected_salary_day",
+          "next_expected_salary_date",
+          "next_expected_split_date",
+          "expected_dates_are_estimates",
+          "run_now_available",
+          "onboarding_actions",
+          "wallets",
+          "recent_cycles",
+          "recent_transactions"
+        ],
+        "title": "DashboardResponse"
+      },
+      "DashboardTransaction": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "direction": {
+            "type": "string",
+            "title": "Direction"
+          },
+          "amount_kobo": {
+            "type": "integer",
+            "title": "Amount Kobo"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "direction",
+          "amount_kobo",
+          "status",
+          "description",
+          "created_at"
+        ],
+        "title": "DashboardTransaction"
+      },
+      "DashboardWallet": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "category": {
+            "type": "string",
+            "title": "Category"
+          },
+          "balance_kobo": {
+            "type": "integer",
+            "title": "Balance Kobo"
+          },
+          "target_amount_kobo": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Amount Kobo"
+          },
+          "target_progress_basis_points": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Progress Basis Points"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "category",
+          "balance_kobo",
+          "target_amount_kobo",
+          "target_progress_basis_points"
+        ],
+        "title": "DashboardWallet"
       },
       "EmailChangeRequest": {
         "properties": {

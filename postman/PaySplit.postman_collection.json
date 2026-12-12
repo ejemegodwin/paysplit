@@ -50,6 +50,10 @@
       "name": "Customer money features",
       "item": [
         {
+          "name": "Dashboard summary",
+          "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{access_token}}" }], "url": "{{base_url}}/api/v1/dashboard/me" }
+        },
+        {
           "name": "List savings Wallets",
           "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{access_token}}" }], "url": "{{base_url}}/api/v1/wallets/savings" }
         },
