@@ -504,6 +504,8 @@ def test_split_cycle_obeys_priority_and_skips_unaffordable_rules(client):
     )
     assert other_detail.status_code == 404
 
+    assert client.delete(f"/api/v1/beneficiaries/{first_beneficiary['id']}", headers=headers).status_code == 409
+    assert client.delete(f"/api/v1/rules/{first_rule['id']}", headers=headers).status_code == 204
     deleted = client.delete(f"/api/v1/beneficiaries/{first_beneficiary['id']}", headers=headers)
     assert deleted.status_code == 204
     historical_detail = client.get(f"/api/v1/transactions/{rows[1]['id']}", headers=headers)
@@ -690,6 +692,38 @@ def test_database_rejects_concurrent_duplicate_active_wallet_rules(client):
         db.rollback()
     finally:
         db.close()
+
+
+def test_beneficiary_details_rule_pause_and_safe_removal(client):
+    _register(client, "beneficiary-details@example.com")
+    _verify_email(client, "beneficiary-details@example.com")
+    token = client.post("/api/v1/auth/login", json={
+        "email": "beneficiary-details@example.com", "password": "TestPassword123!",
+    }).json()["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+    beneficiary = client.post("/api/v1/beneficiaries", headers=headers, json={
+        "name": "Mother", "category": "Family", "bank_code": "001",
+        "bank_name": "Demo Bank", "account_number": "1234567890", "narration": "Monthly support",
+    }).json()
+    rule = client.post("/api/v1/rules", headers=headers, json={
+        "name": "Family support", "kind": "fixed", "amount": 10000,
+        "priority": 2, "beneficiary_id": beneficiary["id"],
+    }).json()
+    detail = client.get(f"/api/v1/beneficiaries/{beneficiary['id']}", headers=headers)
+    assert detail.status_code == 200
+    assert detail.json()["category"] == "Family"
+    assert detail.json()["account_number_masked"].endswith("7890")
+    assert detail.json()["split_rule"]["id"] == rule["id"]
+    assert client.delete(f"/api/v1/beneficiaries/{beneficiary['id']}", headers=headers).status_code == 409
+
+    paused = client.patch(f"/api/v1/rules/{rule['id']}/status", headers=headers, json={"is_active": False})
+    assert paused.status_code == 200
+    assert paused.json()["is_active"] is False
+    resumed = client.patch(f"/api/v1/rules/{rule['id']}/status", headers=headers, json={"is_active": True})
+    assert resumed.status_code == 200
+    assert resumed.json()["is_active"] is True
+    assert client.delete(f"/api/v1/rules/{rule['id']}", headers=headers).status_code == 204
+    assert client.delete(f"/api/v1/beneficiaries/{beneficiary['id']}", headers=headers).status_code == 204
 
 
 def test_savings_wallet_isolation_and_validation(client):

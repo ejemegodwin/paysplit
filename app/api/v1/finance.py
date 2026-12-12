@@ -12,7 +12,7 @@ from app.core.config import settings
 from app.core.database import get_db
 from app.core.dependencies import get_current_user, get_email_verified_user
 from app.models import Beneficiary, LedgerEntry, PayCycle, SavingsWallet, SplitRule, TransferStatus, User, Wallet
-from app.schemas.finance import BeneficiaryCreate, BeneficiaryLookupRequest, BeneficiaryLookupResponse, BeneficiaryResponse, CycleReceipt, CycleRequest, LedgerResponse, ManualRunRequest, RuleCreate, RuleResponse, SplitPreviewResponse
+from app.schemas.finance import BeneficiaryCreate, BeneficiaryDetailResponse, BeneficiaryLookupRequest, BeneficiaryLookupResponse, BeneficiaryResponse, CycleReceipt, CycleRequest, LedgerResponse, ManualRunRequest, RuleCreate, RuleResponse, RuleStatusUpdate, SplitPreviewResponse
 from app.services.ledger import user_balance
 from app.services.audit import record_audit
 from app.services.hepaid_transfers import submit_pending_transfer
@@ -95,6 +95,37 @@ def list_beneficiaries(db: Session = Depends(get_db), user: User = Depends(get_c
     return db.scalars(select(Beneficiary).where(Beneficiary.user_id == user.id).order_by(Beneficiary.id)).all()
 
 
+@router.get("/beneficiaries/{item_id}", response_model=BeneficiaryDetailResponse)
+def beneficiary_detail(item_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    item = db.scalar(select(Beneficiary).where(Beneficiary.id == item_id, Beneficiary.user_id == user.id))
+    if item is None:
+        raise HTTPException(404, "Beneficiary not found")
+    rule = db.scalar(select(SplitRule).where(SplitRule.user_id == user.id, SplitRule.beneficiary_id == item.id))
+    transactions = db.scalars(select(LedgerEntry).where(
+        LedgerEntry.user_id == user.id,
+        LedgerEntry.direction == "transfer",
+        LedgerEntry.rule_id == rule.id if rule else False,
+    ).order_by(LedgerEntry.created_at.desc(), LedgerEntry.id.desc()).limit(10)).all() if rule else []
+    return BeneficiaryDetailResponse(
+        id=item.id,
+        name=item.name,
+        category=item.category,
+        bank_code=item.bank_code,
+        bank_name=item.bank_name,
+        account_number_masked=f"••••{item.account_number[-4:]}",
+        narration=item.narration,
+        created_at=item.created_at,
+        split_rule=None if rule is None else {
+            "id": rule.id, "name": rule.name, "kind": rule.kind.value, "amount": rule.amount,
+            "priority": rule.priority, "is_active": rule.is_active,
+        },
+        recent_transfers=[{
+            "id": row.id, "amount_kobo": row.amount_kobo, "status": row.status.value,
+            "created_at": row.created_at, "provider_reference": row.provider_reference,
+        } for row in transactions],
+    )
+
+
 @router.put("/beneficiaries/{item_id}", response_model=BeneficiaryResponse)
 def update_beneficiary(item_id: int, body: BeneficiaryCreate, db: Session = Depends(get_db), user: User = Depends(get_email_verified_user)):
     item = db.scalar(select(Beneficiary).where(Beneficiary.id == item_id, Beneficiary.user_id == user.id))
@@ -108,6 +139,8 @@ def update_beneficiary(item_id: int, body: BeneficiaryCreate, db: Session = Depe
 def delete_beneficiary(item_id: int, db: Session = Depends(get_db), user: User = Depends(get_email_verified_user)):
     item = db.scalar(select(Beneficiary).where(Beneficiary.id == item_id, Beneficiary.user_id == user.id))
     if item is None: raise HTTPException(404, "Beneficiary not found")
+    if db.scalar(select(SplitRule.id).where(SplitRule.user_id == user.id, SplitRule.beneficiary_id == item.id)):
+        raise HTTPException(409, "Delete this beneficiary's split rule before removing the beneficiary")
     record_audit(db, user_id=user.id, action="beneficiary.deleted", resource_type="beneficiary", resource_id=item.id)
     db.delete(item); db.commit()
 
@@ -149,6 +182,23 @@ def update_rule(item_id: int, body: RuleCreate, db: Session = Depends(get_db), u
     except IntegrityError:
         db.rollback()
         raise HTTPException(409, "A split rule already exists for this destination; update that rule instead")
+    db.refresh(item)
+    return item
+
+
+@router.patch("/rules/{item_id}/status", response_model=RuleResponse)
+def update_rule_status(item_id: int, body: RuleStatusUpdate, db: Session = Depends(get_db), user: User = Depends(get_email_verified_user)):
+    item = db.scalar(select(SplitRule).where(SplitRule.id == item_id, SplitRule.user_id == user.id))
+    if item is None:
+        raise HTTPException(404, "Split rule not found")
+    item.is_active = body.is_active
+    record_audit(db, user_id=user.id, action="split_rule.resumed" if body.is_active else "split_rule.paused",
+                 resource_type="split_rule", resource_id=item.id, details={"is_active": body.is_active})
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "Another active split rule already uses this destination")
     db.refresh(item)
     return item
 

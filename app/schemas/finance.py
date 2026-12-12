@@ -28,6 +28,19 @@ class BeneficiaryLookupResponse(BaseModel):
     bank_name: str | None = None
 
 
+class BeneficiaryDetailResponse(BaseModel):
+    id: int
+    name: str
+    category: str
+    bank_code: str
+    bank_name: str | None
+    account_number_masked: str
+    narration: str | None
+    created_at: datetime
+    split_rule: dict | None
+    recent_transfers: list[dict]
+
+
 class RuleCreate(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     kind: RuleKind
@@ -55,6 +68,10 @@ class RuleResponse(RuleCreate):
     is_active: bool
     created_at: datetime
     model_config = ConfigDict(from_attributes=True)
+
+
+class RuleStatusUpdate(BaseModel):
+    is_active: bool
 
 
 class CycleRequest(BaseModel):

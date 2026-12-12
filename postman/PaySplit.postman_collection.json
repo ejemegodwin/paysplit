@@ -80,6 +80,10 @@
           }
         },
         {
+          "name": "Beneficiary details (replace ID)",
+          "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{access_token}}" }], "url": "{{base_url}}/api/v1/beneficiaries/{{beneficiary_id}}" }
+        },
+        {
           "name": "Create savings split rule",
           "request": {
             "method": "POST",
