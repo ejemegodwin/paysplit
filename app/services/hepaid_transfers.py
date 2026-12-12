@@ -4,6 +4,8 @@ from app.core.database import SessionLocal
 from app.integrations.hepaid import HePaidClient, HePaidError
 from app.models import Beneficiary, LedgerEntry, PayCycle, SplitRule, TransferStatus, User
 from app.services.ledger import post_journal
+from app.services.audit import record_audit
+from app.services.notifications import queue_email
 
 
 def submit_pending_transfer(ledger_id: int) -> None:
@@ -56,6 +58,10 @@ def submit_pending_transfer(ledger_id: int) -> None:
                     None, "payout_pending", None, "provider_clearing", entry.amount_kobo,
                 )
                 entry.status = TransferStatus.COMPLETED
+                record_audit(db, user_id=entry.user_id, actor_type="system", action="transfer.status_changed",
+                             resource_type="transaction", resource_id=entry.id, details={"status": "completed"})
+                queue_email(db, user_id=entry.user_id, event_key=f"transfer-success:{entry.id}",
+                            event_type="transfer_succeeded", payload={"amount_kobo": entry.amount_kobo, "transaction_id": entry.id})
                 db.commit()
 
 
@@ -67,7 +73,14 @@ def _release_failed(db, entry: LedgerEntry) -> None:
         None, "payout_pending", entry.user_id, "salary", entry.amount_kobo,
     )
     entry.status = TransferStatus.FAILED
+    record_audit(db, user_id=entry.user_id, actor_type="system", action="transfer.status_changed",
+                 resource_type="transaction", resource_id=entry.id, details={"status": "failed"})
+    queue_email(db, user_id=entry.user_id, event_key=f"transfer-failure:{entry.id}:failed",
+                event_type="transfer_failed", payload={"amount_kobo": entry.amount_kobo, "transaction_id": entry.id})
+    from app.services.hepaid_events import _refresh_cycle_status
+    _refresh_cycle_status(db, entry.cycle_id)
     cycle = db.get(PayCycle, entry.cycle_id)
-    if cycle:
-        cycle.status = "partial_failure"
+    if cycle and cycle.status != "processing":
+        queue_email(db, user_id=entry.user_id, event_key=f"split-summary:{cycle.id}",
+                    event_type="split_summary", payload={"status": cycle.status, "amount_kobo": cycle.amount_kobo, "cycle_id": cycle.id})
     db.commit()

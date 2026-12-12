@@ -1,7 +1,7 @@
 import pytest
 import re
 import calendar
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
@@ -12,6 +12,7 @@ from app.core.database import Base, get_db
 from app.main import app
 from app.models import AdminUser, AuthActionToken, CollectionAccount, LedgerPosting, User, Wallet
 from app.core.security import hash_password
+from app.models import NotificationOutbox
 
 
 # Create a separate in-memory database for testing.
@@ -63,7 +64,6 @@ def override_get_db():
         yield db
     finally:
         db.close()
-
 
 @pytest.fixture
 def client(monkeypatch):
@@ -750,3 +750,69 @@ def test_admin_auth_is_separate_and_admin_overview_is_protected(client):
     }).status_code == 401
     assert client.post("/api/v1/admin/auth/logout", headers=admin_headers).status_code == 200
     assert client.get("/api/v1/admin/overview", headers=admin_headers).status_code == 401
+
+
+def test_notification_outbox_sends_and_deduplicates(client, monkeypatch):
+    _register(client, "notify@example.com")
+    db = TestingSessionLocal()
+    try:
+        user = db.query(User).filter(User.email == "notify@example.com").one()
+        user_id = user.id
+        from app.services.notifications import queue_email
+        queue_email(db, user_id=user_id, event_key="test-salary-1", event_type="salary_received", payload={"amount_kobo": 120050})
+        queue_email(db, user_id=user_id, event_key="test-salary-1", event_type="salary_received", payload={"amount_kobo": 120050})
+        db.commit()
+        assert db.query(NotificationOutbox).count() == 1
+    finally:
+        db.close()
+    delivered = []
+    monkeypatch.setattr("app.workers.notification_sender.SessionLocal", TestingSessionLocal)
+    monkeypatch.setattr("app.workers.notification_sender.send_email", lambda recipient, subject, body: delivered.append((recipient, subject, body)))
+    from app.workers.notification_sender import deliver_once
+    assert deliver_once() == {"claimed": 1, "sent": 1, "failed": 0}
+    assert delivered[0][0] == "notify@example.com"
+    assert "NGN 1,200.50" in delivered[0][2]
+    db = TestingSessionLocal()
+    try:
+        event = db.query(NotificationOutbox).one()
+        assert event.status == "sent"
+        assert event.attempts == 1
+        assert event.sent_at is not None
+    finally:
+        db.close()
+
+
+def test_notification_outbox_retries_failed_delivery(client, monkeypatch):
+    _register(client, "notify-retry@example.com")
+    db = TestingSessionLocal()
+    try:
+        user = db.query(User).filter(User.email == "notify-retry@example.com").one()
+        from app.services.notifications import queue_email
+        queue_email(db, user_id=user.id, event_key="failed-then-retry", event_type="transfer_failed", payload={"amount_kobo": 7500})
+        db.commit()
+    finally:
+        db.close()
+    monkeypatch.setattr("app.workers.notification_sender.SessionLocal", TestingSessionLocal)
+    from app.services.email_delivery import EmailDeliveryError
+    monkeypatch.setattr("app.workers.notification_sender.send_email", lambda *_: (_ for _ in ()).throw(EmailDeliveryError("smtp-secret-must-not-leak")))
+    from app.workers.notification_sender import deliver_once
+    assert deliver_once() == {"claimed": 1, "sent": 0, "failed": 1}
+    db = TestingSessionLocal()
+    try:
+        event = db.query(NotificationOutbox).one()
+        assert event.status == "failed"
+        assert event.last_error == "delivery_failed"
+        assert "smtp-secret" not in event.last_error
+        event.next_attempt_at = datetime.now(timezone.utc) - timedelta(seconds=1)
+        db.commit()
+    finally:
+        db.close()
+    monkeypatch.setattr("app.workers.notification_sender.send_email", lambda *_: None)
+    assert deliver_once() == {"claimed": 1, "sent": 1, "failed": 0}
+    db = TestingSessionLocal()
+    try:
+        event = db.query(NotificationOutbox).one()
+        assert event.status == "sent"
+        assert event.attempts == 2
+    finally:
+        db.close()

@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.models import KYCStatus, KYCVerification, User
 from app.services.audit import record_audit
+from app.services.notifications import queue_email
 
 
 def process_kyc_event(event: dict, db: Session) -> bool:
@@ -90,6 +91,13 @@ def process_kyc_event(event: dict, db: Session) -> bool:
                 resource_type="kyc_verification",
                 resource_id=verification.id,
                 details={"provider": verification.provider, "status": verification.status.value},
+            )
+            queue_email(
+                db,
+                user_id=user.id,
+                event_key=f"kyc-result:{verification.id}:{verification.status.value}",
+                event_type="verification_result",
+                payload={"status": verification.status.value},
             )
 
     db.commit()

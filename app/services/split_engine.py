@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 from app.models import Beneficiary, LedgerEntry, PayCycle, RuleKind, SavingsWallet, SplitRule, TransferStatus, User, Wallet
 from app.services.ledger import post_journal, user_balance
 from app.services.audit import record_audit
+from app.services.notifications import queue_email
 
 
 def build_split_plan(db: Session, user: User, amount_kobo: int) -> tuple[list[SplitRule], list[dict], int]:
@@ -214,5 +215,13 @@ def _execute_cycle(
         resource_id=cycle.id,
         details={"execution_type": execution_type, "amount_kobo": amount_kobo, "status": cycle.status},
     )
+    if cycle.status != "processing":
+        queue_email(
+            db,
+            user_id=user.id,
+            event_key=f"split-summary:{cycle.id}",
+            event_type="split_summary",
+            payload={"status": cycle.status, "amount_kobo": amount_kobo, "cycle_id": cycle.id},
+        )
     db.flush()
     return entries

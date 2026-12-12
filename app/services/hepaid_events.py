@@ -8,6 +8,7 @@ from app.models import (
 from app.services.split_engine import create_split_cycle
 from app.services.ledger import post_journal
 from app.services.audit import record_audit
+from app.services.notifications import queue_email
 
 
 def apply_hepaid_event(event: dict, db: Session) -> tuple[bool, list[int]]:
@@ -49,6 +50,13 @@ def apply_hepaid_event(event: dict, db: Session) -> tuple[bool, list[int]]:
         if prior is None:
             # HePaid credits the product's balance net of its provider fee.
             entries = create_split_cycle(db, user, reference, paid - fee, provider_reference=reference)
+            queue_email(
+                db,
+                user_id=user.id,
+                event_key=f"salary-received:{user.id}:{reference}",
+                event_type="salary_received",
+                payload={"amount_kobo": paid - fee, "currency": "NGN"},
+            )
             transfer_ids = [row.id for row in entries if row.direction == "transfer"]
 
     elif event_type in {"transfer.succeeded", "transfer.failed", "transfer.reversed"}:
@@ -88,7 +96,17 @@ def apply_hepaid_event(event: dict, db: Session) -> tuple[bool, list[int]]:
                     resource_id=entry.id,
                     details={"status": entry.status.value, "provider_event_type": event_type},
                 )
+                if entry.status == TransferStatus.COMPLETED:
+                    queue_email(db, user_id=entry.user_id, event_key=f"transfer-success:{entry.id}",
+                                event_type="transfer_succeeded", payload={"amount_kobo": entry.amount_kobo, "transaction_id": entry.id})
+                elif entry.status in {TransferStatus.FAILED, TransferStatus.REVERSED}:
+                    queue_email(db, user_id=entry.user_id, event_key=f"transfer-failure:{entry.id}:{entry.status.value}",
+                                event_type="transfer_failed", payload={"amount_kobo": entry.amount_kobo, "transaction_id": entry.id})
             _refresh_cycle_status(db, entry.cycle_id)
+            cycle = db.scalar(select(PayCycle).where(PayCycle.id == entry.cycle_id))
+            if cycle and cycle.status != "processing":
+                queue_email(db, user_id=entry.user_id, event_key=f"split-summary:{cycle.id}",
+                            event_type="split_summary", payload={"status": cycle.status, "amount_kobo": cycle.amount_kobo, "cycle_id": cycle.id})
 
     db.add(WebhookReceipt(provider_event_id=event_id, event_type=event_type))
     db.commit()
