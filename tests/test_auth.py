@@ -10,7 +10,8 @@ from sqlalchemy.pool import StaticPool
 
 from app.core.database import Base, get_db
 from app.main import app
-from app.models import AuthActionToken, LedgerPosting, User, Wallet
+from app.models import AdminUser, AuthActionToken, LedgerPosting, User, Wallet
+from app.core.security import hash_password
 
 
 # Create a separate in-memory database for testing.
@@ -664,3 +665,40 @@ def test_reconciliation_reports_pending_transfer_and_ledger_mismatch(client):
     mismatched = client.get("/api/v1/reconciliation/me", headers=headers)
     assert mismatched.json()["status"] == "attention_required"
     assert mismatched.json()["discrepancy_count"] == 1
+
+
+def test_admin_auth_is_separate_and_admin_overview_is_protected(client):
+    _register(client, "customer@example.com")
+    db = TestingSessionLocal()
+    try:
+        db.add(AdminUser(
+            email="operator@example.com", first_name="Ops", last_name="Admin",
+            hashed_password=hash_password("AdminPassword123!"),
+        ))
+        db.commit()
+    finally:
+        db.close()
+
+    bad_login = client.post("/api/v1/admin/auth/login", json={
+        "email": "operator@example.com", "password": "wrong-password",
+    })
+    assert bad_login.status_code == 401
+    login = client.post("/api/v1/admin/auth/login", json={
+        "email": "operator@example.com", "password": "AdminPassword123!",
+    })
+    assert login.status_code == 200
+    admin_token = login.json()["access_token"]
+    admin_headers = {"Authorization": f"Bearer {admin_token}"}
+    overview = client.get("/api/v1/admin/overview", headers=admin_headers)
+    assert overview.status_code == 200
+    assert overview.json()["registered_users"] == 1
+    assert client.get("/api/v1/wallets/me", headers=admin_headers).status_code == 401
+
+    customer_token = client.post("/api/v1/auth/login", json={
+        "email": "customer@example.com", "password": "TestPassword123!",
+    }).json()["access_token"]
+    assert client.get("/api/v1/admin/overview", headers={
+        "Authorization": f"Bearer {customer_token}",
+    }).status_code == 401
+    assert client.post("/api/v1/admin/auth/logout", headers=admin_headers).status_code == 200
+    assert client.get("/api/v1/admin/overview", headers=admin_headers).status_code == 401

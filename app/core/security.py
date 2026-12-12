@@ -17,7 +17,7 @@ def verify_password(password: str, hashed_password: str) -> bool:
     return password_hash.verify(password, hashed_password)
 
 
-def create_access_token(subject: str, token_version: int = 0) -> str:
+def create_access_token(subject: str, token_version: int = 0, role: str = "user") -> str:
     expires_at = datetime.now(timezone.utc) + timedelta(
         minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES
     )
@@ -26,6 +26,7 @@ def create_access_token(subject: str, token_version: int = 0) -> str:
         "sub": subject,
         "exp": expires_at,
         "ver": token_version,
+        "role": role,
     }
 
     return jwt.encode(
