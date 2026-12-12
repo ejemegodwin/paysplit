@@ -54,6 +54,10 @@ class LedgerResponse(BaseModel):
     available_amount_kobo: int | None
     reason: str | None
     direction: str
+    source_name: str | None
+    source_detail: str | None
+    destination_name: str | None
+    destination_detail: str | None
     status: TransferStatus
     provider_reference: str | None
     created_at: datetime

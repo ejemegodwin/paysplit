@@ -216,6 +216,9 @@ def test_split_cycle_obeys_priority_and_skips_unaffordable_rules(client):
     assert [row["status"] for row in rows] == [
         "completed", "pending", "skipped", "pending",
     ]
+    assert rows[1]["destination_name"] == "First recipient"
+    assert rows[1]["destination_detail"].endswith("account ending 7890")
+    assert "1234567890" not in rows[1]["destination_detail"]
     assert rows[2]["amount_kobo"] == 80000
     assert rows[2]["available_amount_kobo"] == 50000
     assert rows[2]["reason"] == "insufficient_funds"
@@ -223,6 +226,54 @@ def test_split_cycle_obeys_priority_and_skips_unaffordable_rules(client):
     wallet = client.get("/api/v1/wallets/me", headers=headers).json()
     assert wallet["balance_kobo"] == 20000
     assert wallet["savings_balance_kobo"] == 0
+
+    skipped = client.get("/api/v1/transactions", headers=headers, params={
+        "direction": "skipped", "status": "skipped", "q": "insufficient_funds", "limit": 1,
+    })
+    assert skipped.status_code == 200
+    assert len(skipped.json()) == 1
+    assert skipped.headers["X-Total-Count"] == "1"
+    assert skipped.json()[0]["reason"] == "insufficient_funds"
+
+    income_id = rows[0]["id"]
+    detail = client.get(f"/api/v1/transactions/{income_id}", headers=headers)
+    assert detail.status_code == 200
+    receipt = client.get(f"/api/v1/transactions/{income_id}/receipt.csv", headers=headers)
+    assert receipt.status_code == 200
+    assert "text/csv" in receipt.headers["content-type"]
+    assert "Salary account" in receipt.text
+
+    day = rows[0]["created_at"][:10]
+    statement = client.get("/api/v1/statements.csv", headers=headers, params={
+        "start_date": day, "end_date": day,
+    })
+    assert statement.status_code == 200
+    assert "local-simulation" in statement.text
+    pdf_statement = client.get("/api/v1/statements.pdf", headers=headers, params={
+        "start_date": day, "end_date": day,
+    })
+    assert pdf_statement.status_code == 200
+    assert pdf_statement.content.startswith(b"%PDF-1.4")
+
+    client.post("/api/v1/auth/register", json={
+        "email": "other-user@example.com",
+        "password": "TestPassword123!",
+    })
+    other_token = client.post("/api/v1/auth/login", json={
+        "email": "other-user@example.com",
+        "password": "TestPassword123!",
+    }).json()["access_token"]
+    other_detail = client.get(
+        f"/api/v1/transactions/{income_id}",
+        headers={"Authorization": f"Bearer {other_token}"},
+    )
+    assert other_detail.status_code == 404
+
+    deleted = client.delete(f"/api/v1/beneficiaries/{first_beneficiary['id']}", headers=headers)
+    assert deleted.status_code == 204
+    historical_detail = client.get(f"/api/v1/transactions/{rows[1]['id']}", headers=headers)
+    assert historical_detail.status_code == 200
+    assert historical_detail.json()["destination_name"] == "First recipient"
 
     db = TestingSessionLocal()
     try:

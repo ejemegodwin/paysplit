@@ -2,7 +2,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models import LedgerEntry, PayCycle, RuleKind, SplitRule, TransferStatus, User, Wallet
+from app.models import Beneficiary, LedgerEntry, PayCycle, RuleKind, SplitRule, TransferStatus, User, Wallet
 from app.services.ledger import post_journal
 
 
@@ -37,6 +37,10 @@ def create_split_cycle(
         cycle_id=cycle.id,
         amount_kobo=amount_kobo,
         direction="income",
+        source_name="Local salary simulation" if (provider_reference or "").startswith("local-simulation:") else "Salary payer",
+        source_detail=provider_reference,
+        destination_name="Salary account",
+        destination_detail="PaySplit collection account",
         status=TransferStatus.COMPLETED,
         provider_reference=provider_reference,
     )]
@@ -54,9 +58,21 @@ def create_split_cycle(
         amount = rule.amount if rule.kind == RuleKind.FIXED else amount_kobo * rule.amount // 10000
         if amount <= 0:
             continue
+        beneficiary = db.scalar(select(Beneficiary).where(Beneficiary.id == rule.beneficiary_id)) if rule.beneficiary_id else None
+        if rule.is_savings:
+            destination_name = rule.name
+            destination_detail = "PaySplit savings wallet"
+        elif beneficiary:
+            destination_name = beneficiary.name
+            destination_detail = f"Bank code {beneficiary.bank_code}; account ending {beneficiary.account_number[-4:]}"
+        else:
+            destination_name = rule.name
+            destination_detail = "Beneficiary unavailable"
         skip_reason = None
         if not user.is_kyc_verified and not rule.is_savings:
             skip_reason = "kyc_required"
+        elif not rule.is_savings and beneficiary is None:
+            skip_reason = "beneficiary_unavailable"
         elif amount > available:
             skip_reason = "insufficient_funds"
         if skip_reason:
@@ -68,6 +84,10 @@ def create_split_cycle(
                 available_amount_kobo=available,
                 reason=skip_reason,
                 direction="skipped",
+                source_name="Salary account",
+                source_detail="PaySplit collection balance",
+                destination_name=destination_name,
+                destination_detail=destination_detail,
                 status=TransferStatus.SKIPPED,
             )
             db.add(skipped)
@@ -90,6 +110,10 @@ def create_split_cycle(
             rule_id=rule.id,
             amount_kobo=amount,
             direction=direction,
+            source_name="Salary account",
+            source_detail="PaySplit collection balance",
+            destination_name=destination_name,
+            destination_detail=destination_detail,
             status=status,
             provider_reference=None if rule.is_savings else f"ps-transfer-{cycle.id}-{rule.id}",
         )

@@ -1,15 +1,28 @@
+import csv
+from datetime import date, datetime, time, timedelta
+from io import StringIO
+
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi import Query, Response
 from sqlalchemy import select
+from sqlalchemy import cast, func, or_, String as SQLString
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.dependencies import get_current_user
-from app.models import Beneficiary, LedgerEntry, PayCycle, SplitRule, User, Wallet
+from app.models import Beneficiary, LedgerEntry, PayCycle, SplitRule, TransferStatus, User, Wallet
 from app.schemas.finance import BeneficiaryCreate, BeneficiaryResponse, CycleReceipt, CycleRequest, LedgerResponse, RuleCreate, RuleResponse
 from app.services.split_engine import create_split_cycle
+from app.services.statement_pdf import render_statement_pdf
 
 router = APIRouter(tags=["Money movement"])
+
+
+def _csv_cell(value):
+    if isinstance(value, str) and value.lstrip().startswith(("=", "+", "-", "@")):
+        return "'" + value
+    return value
 
 
 def _ensure_destination_has_no_rule(db: Session, user_id: int, body: RuleCreate, exclude_id: int | None = None):
@@ -105,8 +118,162 @@ def execute_cycle(body: CycleRequest, db: Session = Depends(get_db), user: User 
 
 
 @router.get("/transactions", response_model=list[LedgerResponse])
-def transactions(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    return db.scalars(select(LedgerEntry).where(LedgerEntry.user_id == user.id).order_by(LedgerEntry.id.desc())).all()
+def transactions(
+    response: Response,
+    limit: int = Query(50, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+    direction: str | None = Query(None, pattern="^(income|savings|transfer|skipped)$"),
+    status: TransferStatus | None = None,
+    cycle_id: int | None = Query(None, ge=1),
+    from_date: date | None = None,
+    to_date: date | None = None,
+    q: str | None = Query(None, min_length=1, max_length=120),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    if from_date and to_date and from_date > to_date:
+        raise HTTPException(422, "from_date must be on or before to_date")
+    statement = select(LedgerEntry).where(LedgerEntry.user_id == user.id)
+    if direction:
+        statement = statement.where(LedgerEntry.direction == direction)
+    if status:
+        statement = statement.where(LedgerEntry.status == status)
+    if cycle_id:
+        statement = statement.where(LedgerEntry.cycle_id == cycle_id)
+    if from_date:
+        statement = statement.where(LedgerEntry.created_at >= datetime.combine(from_date, time.min))
+    if to_date:
+        statement = statement.where(LedgerEntry.created_at < datetime.combine(to_date + timedelta(days=1), time.min))
+    if q:
+        pattern = f"%{q.strip()}%"
+        statement = statement.where(or_(
+            cast(LedgerEntry.id, SQLString).ilike(pattern),
+            LedgerEntry.provider_reference.ilike(pattern),
+            LedgerEntry.reason.ilike(pattern),
+        ))
+
+    total = db.scalar(select(func.count()).select_from(statement.subquery())) or 0
+    rows = db.scalars(statement.order_by(LedgerEntry.created_at.desc(), LedgerEntry.id.desc()).limit(limit).offset(offset)).all()
+    response.headers["X-Total-Count"] = str(total)
+    response.headers["X-Limit"] = str(limit)
+    response.headers["X-Offset"] = str(offset)
+    return rows
+
+
+@router.get("/statements.csv", include_in_schema=True)
+def download_statement(
+    start_date: date,
+    end_date: date,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    if start_date > end_date:
+        raise HTTPException(422, "start_date must be on or before end_date")
+    entries = db.scalars(select(LedgerEntry).where(
+        LedgerEntry.user_id == user.id,
+        LedgerEntry.created_at >= datetime.combine(start_date, time.min),
+        LedgerEntry.created_at < datetime.combine(end_date + timedelta(days=1), time.min),
+    ).order_by(LedgerEntry.created_at, LedgerEntry.id)).all()
+    output = StringIO(newline="")
+    writer = csv.writer(output)
+    writer.writerow(("transaction_id", "cycle_id", "rule_id", "direction", "amount_kobo", "status",
+                     "source_name", "source_detail", "destination_name", "destination_detail",
+                     "provider_reference", "reason", "created_at"))
+    for entry in entries:
+        writer.writerow((entry.id, entry.cycle_id, entry.rule_id or "", entry.direction, entry.amount_kobo,
+                         entry.status.value, _csv_cell(entry.source_name or ""), _csv_cell(entry.source_detail or ""),
+                         _csv_cell(entry.destination_name or ""), _csv_cell(entry.destination_detail or ""),
+                         _csv_cell(entry.provider_reference or ""),
+                         _csv_cell(entry.reason or ""), entry.created_at.isoformat()))
+    filename = f"paysplit-statement-{start_date.isoformat()}-{end_date.isoformat()}.csv"
+    return Response(
+        content=output.getvalue(),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.get("/statements.pdf")
+def download_statement_pdf(
+    start_date: date,
+    end_date: date,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    if start_date > end_date:
+        raise HTTPException(422, "start_date must be on or before end_date")
+    entries = db.scalars(select(LedgerEntry).where(
+        LedgerEntry.user_id == user.id,
+        LedgerEntry.created_at >= datetime.combine(start_date, time.min),
+        LedgerEntry.created_at < datetime.combine(end_date + timedelta(days=1), time.min),
+    ).order_by(LedgerEntry.created_at, LedgerEntry.id)).all()
+    rows = [{
+        "id": entry.id,
+        "created_at": entry.created_at.isoformat(),
+        "direction": entry.direction,
+        "amount_kobo": entry.amount_kobo,
+        "status": entry.status.value,
+        "source_name": entry.source_name,
+        "destination_name": entry.destination_name,
+        "provider_reference": _csv_cell(entry.provider_reference or ""),
+    } for entry in entries]
+    filename = f"paysplit-statement-{start_date.isoformat()}-{end_date.isoformat()}.pdf"
+    return Response(
+        content=render_statement_pdf(start_date, end_date, rows),
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.get("/transactions/{transaction_id}", response_model=LedgerResponse)
+def transaction_detail(
+    transaction_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    entry = db.scalar(select(LedgerEntry).where(
+        LedgerEntry.id == transaction_id,
+        LedgerEntry.user_id == user.id,
+    ))
+    if entry is None:
+        raise HTTPException(404, "Transaction not found")
+    return entry
+
+
+@router.get("/transactions/{transaction_id}/receipt.csv")
+def download_transaction_receipt(
+    transaction_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    entry = db.scalar(select(LedgerEntry).where(
+        LedgerEntry.id == transaction_id,
+        LedgerEntry.user_id == user.id,
+    ))
+    if entry is None:
+        raise HTTPException(404, "Transaction not found")
+    if entry.status != TransferStatus.COMPLETED:
+        raise HTTPException(409, "A downloadable receipt is available only for completed transactions")
+    output = StringIO(newline="")
+    writer = csv.writer(output)
+    writer.writerow(("field", "value"))
+    writer.writerow(("transaction_id", entry.id))
+    writer.writerow(("cycle_id", entry.cycle_id))
+    writer.writerow(("direction", entry.direction))
+    writer.writerow(("amount_kobo", entry.amount_kobo))
+    writer.writerow(("currency", "NGN"))
+    writer.writerow(("status", entry.status.value))
+    writer.writerow(("source", _csv_cell(entry.source_name or "")))
+    writer.writerow(("source_detail", _csv_cell(entry.source_detail or "")))
+    writer.writerow(("destination", _csv_cell(entry.destination_name or "")))
+    writer.writerow(("destination_detail", _csv_cell(entry.destination_detail or "")))
+    writer.writerow(("provider_reference", _csv_cell(entry.provider_reference or "")))
+    writer.writerow(("created_at", entry.created_at.isoformat()))
+    return Response(
+        content=output.getvalue(),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="paysplit-receipt-{entry.id}.csv"'},
+    )
 
 
 @router.get("/cycles/{cycle_id}/receipt", response_model=CycleReceipt)
