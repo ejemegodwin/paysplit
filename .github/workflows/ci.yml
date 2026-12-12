@@ -29,5 +29,7 @@ jobs:
           python -c "import json; from pathlib import Path; from app.main import app;
           spec=json.loads(Path('openapi.json').read_text(encoding='utf-8'));
           collection=json.loads(Path('postman/PaySplit.postman_collection.json').read_text(encoding='utf-8'));
+          import yaml; compose=yaml.safe_load(Path('docker-compose.yml').read_text(encoding='utf-8'));
           assert set(spec['paths']) == set(app.openapi()['paths']);
-          assert collection['info']['name'] == 'PaySplit API'"
+          assert collection['info']['name'] == 'PaySplit API';
+          assert {'db','api','hepaid-reconciler','notification-sender'} <= compose['services'].keys()"

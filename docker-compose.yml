@@ -1,0 +1,60 @@
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: paysplit
+      POSTGRES_USER: paysplit
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - paysplit_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U paysplit -d paysplit"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://paysplit:${POSTGRES_PASSWORD}@db:5432/paysplit
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  hepaid-reconciler:
+    build: .
+    restart: unless-stopped
+    profiles: [workers]
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://paysplit:${POSTGRES_PASSWORD}@db:5432/paysplit
+    command: ["python", "-m", "app.workers.hepaid_reconciler"]
+    depends_on:
+      api:
+        condition: service_healthy
+
+  notification-sender:
+    build: .
+    restart: unless-stopped
+    profiles: [workers]
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://paysplit:${POSTGRES_PASSWORD}@db:5432/paysplit
+    command: ["python", "-m", "app.workers.notification_sender"]
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  paysplit_postgres_data:

@@ -17,6 +17,23 @@ uvicorn app.main:app --reload
 
 SQLite is used by default. Set `DATABASE_URL` for PostgreSQL. Copy `.env.example` to `.env` for local configuration. Do not commit `.env` or provider credentials.
 
+## Run API with PostgreSQL and workers
+
+Docker Compose runs the API with PostgreSQL and applies migrations before serving traffic. Copy `.env.example` to `.env`, set a random `JWT_SECRET_KEY` and an alphanumeric `POSTGRES_PASSWORD`, and fill the provider/SMTP secrets you intend to use:
+
+```sh
+docker compose up --build -d
+docker compose ps
+```
+
+The API is available at `http://localhost:8000`; `/health` checks process liveness and `/ready` checks database readiness. To also run the HePaid polling reconciler and transactional email outbox worker, configure their credentials and start the `workers` profile:
+
+```sh
+docker compose --profile workers up --build -d
+```
+
+Create an admin after startup with `docker compose exec api python -m app.cli create-admin`. Use `docker compose down` to stop services; the PostgreSQL volume is retained. Use a host secret manager and managed persistent database for a cloud deployment.
+
 ## Implemented flows
 
 - Register with name/email/password, log in, verify or change email, request a password reset, and update country, E.164 phone number and expected monthly salary day (`/api/v1/auth`). `GET /api/v1/auth/salary-schedule` computes the next expected salary/split dates as estimates; expected dates never trigger transfers. One-time action tokens are stored hashed; verification/reset emails use SMTP. Profile and financial-configuration writes require a verified email.
@@ -41,7 +58,7 @@ SQLite is used by default. Set `DATABASE_URL` for PostgreSQL. Copy `.env.example
 
 ## Required integrations and remaining assessment work
 
-The HePaid API credential supplied with the assessment was validated against its test environment. The separate HePaid webhook signing secret is still required to accept webhook events; the polling worker is the available fallback. SMTP credentials must be configured for verification/reset emails. Durable background-job infrastructure, session revocation, and live deployment still need implementation or configuration.
+The HePaid API credential supplied with the assessment was validated against its test environment. The separate HePaid webhook signing secret is still required to accept webhook events; the polling worker is the available fallback. SMTP credentials must be configured for verification/reset emails. Workers can run as separate Docker Compose processes. Session revocation is implemented for password changes, password resets, and logout. A live hosted deployment and a provider-confirmed incoming credit demo remain outstanding.
 
 Set the following environment values for Dojah KYC and HePaid sandbox payments:
 
