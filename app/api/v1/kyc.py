@@ -1,5 +1,5 @@
 import secrets
-from urllib.parse import urlencode
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
@@ -24,10 +24,22 @@ def start_kyc_verification(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    if not settings.DOJAH_WIDGET_ID:
+    if not settings.DOJAH_FLOW_URL:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="KYC provider is not configured",
+            detail="Dojah EasyOnboard flow URL is not configured",
+        )
+
+    parsed_flow = urlsplit(settings.DOJAH_FLOW_URL)
+    flow_host = parsed_flow.hostname.lower() if parsed_flow.hostname else ""
+    if (
+        parsed_flow.scheme != "https"
+        or not flow_host
+        or not (flow_host == "dojah.io" or flow_host.endswith(".dojah.io"))
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Configured Dojah flow URL must be an HTTPS Dojah URL",
         )
 
     reference_id = secrets.token_urlsafe(24)
@@ -44,12 +56,15 @@ def start_kyc_verification(
     db.commit()
     db.refresh(verification)
 
-    query = urlencode({
-        "widget_id": settings.DOJAH_WIDGET_ID,
-        "reference_id": reference_id,
-    })
-
-    verification_url = f"https://identity.dojah.io/?{query}"
+    query = dict(parse_qsl(parsed_flow.query, keep_blank_values=True))
+    query["reference_id"] = reference_id
+    verification_url = urlunsplit((
+        parsed_flow.scheme,
+        parsed_flow.netloc,
+        parsed_flow.path,
+        urlencode(query),
+        parsed_flow.fragment,
+    ))
 
     return {
         "id": verification.id,

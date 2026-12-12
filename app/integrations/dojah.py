@@ -32,11 +32,11 @@ class DojahClient:
     async def close(self):
         await self.client.aclose()
 
-        async def post(self, endpoint: str, data: dict):
-            response = await self.client.post(
-                endpoint,
-                json=data,
-            )
+    async def post(self, endpoint: str, data: dict):
+        response = await self.client.post(
+            endpoint,
+            json=data,
+        )
 
-            response.raise_for_status()
-            return response.json()
+        response.raise_for_status()
+        return response.json()

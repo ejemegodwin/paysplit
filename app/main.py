@@ -6,6 +6,8 @@ from app.core.config import settings
 from app.api.v1.webhooks import router as webhook_router
 from app.api.v1.kyc import router as kyc_router
 from app.api.v1.wallets import router as wallets_router
+from app.api.v1.finance import router as finance_router
+from app.api.v1.payments import router as payments_router
 
 
 app = FastAPI(
@@ -19,6 +21,8 @@ app.include_router(auth_router, prefix="/api/v1")
 app.include_router(webhook_router, prefix="/api/v1")
 app.include_router(kyc_router, prefix="/api/v1")
 app.include_router(wallets_router, prefix="/api/v1")
+app.include_router(finance_router, prefix="/api/v1")
+app.include_router(payments_router, prefix="/api/v1")
 
 
 @app.get("/", tags=["Health"])

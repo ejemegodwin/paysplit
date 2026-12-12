@@ -1,5 +1,6 @@
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import model_validator
 
 
 class Settings(BaseSettings):
@@ -17,13 +18,26 @@ class Settings(BaseSettings):
     DOJAH_PUBLIC_KEY: str = ""
     DOJAH_PRIVATE_KEY: str = ""
     DOJAH_WIDGET_ID: str = ""
+    DOJAH_FLOW_URL: str = ""
     DOJAH_WEBHOOK_SECRET: str = ""
+
+    HEPAID_SECRET_KEY: str = ""
+    HEPAID_BASE_URL: str = "https://hepaid-be-dev-14573850302.europe-west1.run.app/v1"
+    HEPAID_WEBHOOK_SECRET: str = ""
+    HEPAID_TEST_IDENTITY_TYPE: str = ""
+    HEPAID_TEST_IDENTITY_NUMBER: str = ""
 
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
         extra="ignore",
     )
+
+    @model_validator(mode="after")
+    def require_production_secret(self):
+        if self.APP_ENV.lower() in {"production", "prod"} and self.JWT_SECRET_KEY == "development-only-change-this-secret":
+            raise ValueError("Set JWT_SECRET_KEY to a unique secret in production")
+        return self
 
 
 settings = Settings()

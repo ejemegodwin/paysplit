@@ -1,0 +1,67 @@
+from datetime import datetime
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+from app.models.finance import RuleKind, TransferStatus
+
+
+class BeneficiaryCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    bank_code: str = Field(min_length=1, max_length=20)
+    account_number: str = Field(min_length=6, max_length=20, pattern=r"^[0-9]+$")
+
+
+class BeneficiaryResponse(BeneficiaryCreate):
+    id: int
+    created_at: datetime
+    model_config = ConfigDict(from_attributes=True)
+
+
+class RuleCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    kind: RuleKind
+    amount: int = Field(gt=0)  # fixed: kobo; percentage: basis points
+    beneficiary_id: int | None = None
+    is_savings: bool = False
+
+    @model_validator(mode="after")
+    def valid_target(self):
+        if self.kind == RuleKind.PERCENTAGE and self.amount > 10000:
+            raise ValueError("Percentage uses basis points; maximum is 10000")
+        if self.is_savings and self.beneficiary_id is not None:
+            raise ValueError("Savings rules cannot have a beneficiary")
+        if not self.is_savings and self.beneficiary_id is None:
+            raise ValueError("Transfer rules require a beneficiary")
+        return self
+
+
+class RuleResponse(RuleCreate):
+    id: int
+    is_active: bool
+    created_at: datetime
+    model_config = ConfigDict(from_attributes=True)
+
+
+class CycleRequest(BaseModel):
+    cycle_key: str = Field(min_length=1, max_length=80)
+    amount_kobo: int = Field(gt=0, le=10_000_000_000)
+
+
+class LedgerResponse(BaseModel):
+    id: int
+    cycle_id: int
+    rule_id: int | None
+    amount_kobo: int
+    direction: str
+    status: TransferStatus
+    provider_reference: str | None
+    created_at: datetime
+    model_config = ConfigDict(from_attributes=True)
+
+
+class CycleReceipt(BaseModel):
+    cycle_id: int
+    cycle_key: str
+    currency: str
+    amount_kobo: int
+    status: str
+    created_at: datetime
+    entries: list[LedgerResponse]
