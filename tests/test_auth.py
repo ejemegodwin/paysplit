@@ -843,6 +843,12 @@ def test_admin_auth_is_separate_and_admin_overview_is_protected(client):
     overview = client.get("/api/v1/admin/overview", headers=admin_headers)
     assert overview.status_code == 200
     assert overview.json()["registered_users"] == 1
+    listed_users = client.get("/api/v1/admin/users", headers=admin_headers)
+    assert listed_users.status_code == 200
+    assert listed_users.json()[0]["salary_payin_eligible"] is False
+    assert listed_users.json()[0]["salary_payin_blockers"] == [
+        "kyc_required", "salary_account_not_provisioned",
+    ]
     user_detail = client.get("/api/v1/admin/users/1", headers=admin_headers)
     assert user_detail.status_code == 200
     assert user_detail.json()["user"]["email"] == "customer@example.com"
@@ -872,6 +878,9 @@ def test_admin_auth_is_separate_and_admin_overview_is_protected(client):
         db.commit()
     finally:
         db.close()
+    listed_users = client.get("/api/v1/admin/users", headers=admin_headers)
+    assert listed_users.json()[0]["salary_payin_eligible"] is True
+    assert listed_users.json()[0]["salary_payin_blockers"] == []
     simulated = client.post("/api/v1/admin/simulated-payins", headers=admin_headers, json={
         "user_id": 1, "cycle_key": "admin-pay-in-simulated", "amount_kobo": 80000,
     })

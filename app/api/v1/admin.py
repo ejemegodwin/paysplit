@@ -223,6 +223,10 @@ def admin_users(
         pattern = f"%{q.strip()}%"
         statement = statement.where(or_(User.email.ilike(pattern), User.first_name.ilike(pattern), User.last_name.ilike(pattern)))
     users = db.scalars(statement.order_by(User.created_at.desc(), User.id.desc()).limit(limit).offset(offset)).all()
+    accounts = db.scalars(select(CollectionAccount).where(
+        CollectionAccount.user_id.in_([user.id for user in users]),
+    )).all() if users else []
+    account_user_ids = {account.user_id for account in accounts}
     return [{
         "id": user.id,
         "first_name": user.first_name,
@@ -231,7 +235,14 @@ def admin_users(
         "email_verified": user.email_verified,
         "kyc_verified": user.is_kyc_verified,
         "created_at": user.created_at,
-        "salary_account_provisioned": db.scalar(select(CollectionAccount.id).where(CollectionAccount.user_id == user.id)) is not None,
+        "salary_account_provisioned": user.id in account_user_ids,
+        "salary_payin_eligible": user.is_kyc_verified and user.id in account_user_ids,
+        "salary_payin_blockers": [
+            blocker for condition, blocker in (
+                (not user.is_kyc_verified, "kyc_required"),
+                (user.id not in account_user_ids, "salary_account_not_provisioned"),
+            ) if condition
+        ],
     } for user in users]
 
 
