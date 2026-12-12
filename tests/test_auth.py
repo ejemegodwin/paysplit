@@ -184,6 +184,23 @@ def test_dashboard_combines_income_balances_schedule_and_onboarding(client):
     assert "complete_kyc" in body["onboarding_actions"]
 
 
+def test_user_data_export_is_scoped_and_excludes_credentials(client):
+    _register(client, "export-me@example.com")
+    _register(client, "export-other@example.com")
+    token = client.post("/api/v1/auth/login", json={
+        "email": "export-me@example.com", "password": "TestPassword123!",
+    }).json()["access_token"]
+    response = client.get("/api/v1/auth/export", headers={"Authorization": f"Bearer {token}"})
+    assert response.status_code == 200
+    assert "application/json" in response.headers["content-type"]
+    assert "attachment" in response.headers["content-disposition"]
+    exported = response.json()
+    assert exported["profile"]["email"] == "export-me@example.com"
+    assert exported["transactions"] == []
+    assert "hashed_password" not in response.text
+    assert "export-other@example.com" not in response.text
+
+
 def test_email_verification_and_profile_setup(client):
     _register(client, "verify@example.com")
     token = _verification_token("verify@example.com")

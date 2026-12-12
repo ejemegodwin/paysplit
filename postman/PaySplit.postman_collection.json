@@ -43,6 +43,10 @@
             "body": { "mode": "raw", "raw": "{\n  \"email\": \"demo@example.com\",\n  \"password\": \"ChangeThisPassword123!\"\n}" },
             "url": "{{base_url}}/api/v1/auth/login"
           }
+        },
+        {
+          "name": "Export my data",
+          "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{access_token}}" }], "url": "{{base_url}}/api/v1/auth/export" }
         }
       ]
     },

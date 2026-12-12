@@ -5,7 +5,9 @@ import calendar
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+import json
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi.encoders import jsonable_encoder
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
@@ -16,10 +18,11 @@ from app.core.security import (
     hash_password,
     verify_password,
 )
-from app.models import AuthActionToken, SavingsWallet, User, Wallet
+from app.models import AuthActionToken, Beneficiary, CollectionAccount, KYCVerification, LedgerEntry, PayCycle, SavingsWallet, SplitRule, User, Wallet
 from app.services.audit import record_audit
 from app.models import AuthThrottle
 from app.services.auth_throttle import is_login_blocked, login_bucket, record_login_failure
+from app.services.ledger import savings_wallet_balance, user_balance
 from app.services.email_delivery import EmailDeliveryError, send_email
 from app.schemas.auth import (
     EmailRequest,
@@ -329,6 +332,108 @@ def get_my_profile(
     current_user: User = Depends(get_current_user),
 ):
     return current_user
+
+
+@router.get("/export")
+def export_my_data(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    account = db.scalar(select(CollectionAccount).where(CollectionAccount.user_id == current_user.id))
+    verifications = db.scalars(select(KYCVerification).where(KYCVerification.user_id == current_user.id).order_by(KYCVerification.id)).all()
+    wallets = db.scalars(select(SavingsWallet).where(SavingsWallet.user_id == current_user.id).order_by(SavingsWallet.id)).all()
+    beneficiaries = db.scalars(select(Beneficiary).where(Beneficiary.user_id == current_user.id).order_by(Beneficiary.id)).all()
+    rules = db.scalars(select(SplitRule).where(SplitRule.user_id == current_user.id).order_by(SplitRule.priority, SplitRule.id)).all()
+    cycles = db.scalars(select(PayCycle).where(PayCycle.user_id == current_user.id).order_by(PayCycle.id)).all()
+    transactions = db.scalars(select(LedgerEntry).where(LedgerEntry.user_id == current_user.id).order_by(LedgerEntry.id)).all()
+    payload = {
+        "exported_at": datetime.now(timezone.utc),
+        "profile": {
+            "id": current_user.id,
+            "first_name": current_user.first_name,
+            "last_name": current_user.last_name,
+            "email": current_user.email,
+            "email_verified": current_user.email_verified,
+            "country": current_user.country,
+            "phone_number": current_user.phone_number,
+            "expected_salary_day": current_user.expected_salary_day,
+            "kyc_verified": current_user.is_kyc_verified,
+            "created_at": current_user.created_at,
+        },
+        "salary_account": None if account is None else {
+            "account_number": account.account_number,
+            "bank_code": account.bank_code,
+            "bank_name": account.bank_name,
+            "account_name": account.account_name,
+            "currency": account.currency,
+            "created_at": account.created_at,
+        },
+        "verification_history": [{
+            "provider": item.provider,
+            "verification_type": item.verification_type,
+            "status": item.status.value,
+            "submitted_at": item.submitted_at,
+            "completed_at": item.completed_at,
+        } for item in verifications],
+        "wallets": [{
+            "id": item.id,
+            "name": item.name,
+            "category": item.category,
+            "description": item.description,
+            "target_amount_kobo": item.target_amount_kobo,
+            "balance_kobo": savings_wallet_balance(db, item.id),
+            "currency": item.currency,
+            "is_active": item.is_active,
+            "created_at": item.created_at,
+        } for item in wallets],
+        "salary_balance_kobo": user_balance(db, current_user.id, "salary"),
+        "beneficiaries": [{
+            "id": item.id,
+            "name": item.name,
+            "bank_code": item.bank_code,
+            "account_number": item.account_number,
+            "created_at": item.created_at,
+        } for item in beneficiaries],
+        "split_rules": [{
+            "id": item.id,
+            "wallet_id": item.wallet_id,
+            "beneficiary_id": item.beneficiary_id,
+            "name": item.name,
+            "kind": item.kind.value,
+            "amount": item.amount,
+            "priority": item.priority,
+            "is_savings": item.is_savings,
+            "is_active": item.is_active,
+            "created_at": item.created_at,
+        } for item in rules],
+        "pay_cycles": [{
+            "id": item.id,
+            "cycle_key": item.cycle_key,
+            "amount_kobo": item.amount_kobo,
+            "execution_type": item.execution_type,
+            "status": item.status,
+            "created_at": item.created_at,
+        } for item in cycles],
+        "transactions": [{
+            "id": item.id,
+            "cycle_id": item.cycle_id,
+            "rule_id": item.rule_id,
+            "amount_kobo": item.amount_kobo,
+            "direction": item.direction,
+            "status": item.status.value,
+            "reason": item.reason,
+            "source_name": item.source_name,
+            "source_detail": item.source_detail,
+            "destination_name": item.destination_name,
+            "destination_detail": item.destination_detail,
+            "provider_reference": item.provider_reference,
+            "created_at": item.created_at,
+        } for item in transactions],
+    }
+    record_audit(db, user_id=current_user.id, action="user.data_exported", resource_type="user", resource_id=current_user.id)
+    db.commit()
+    return Response(
+        content=json.dumps(jsonable_encoder(payload), ensure_ascii=False, indent=2),
+        media_type="application/json",
+        headers={"Content-Disposition": f'attachment; filename="paysplit-data-export-{current_user.id}.json"'},
+    )
 
 
 @router.put("/profile", response_model=UserResponse)
