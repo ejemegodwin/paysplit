@@ -1,7 +1,7 @@
 from datetime import datetime
 from enum import Enum
 
-from sqlalchemy import DateTime, Enum as SQLEnum, ForeignKey, Integer, String, UniqueConstraint, func
+from sqlalchemy import CheckConstraint, DateTime, Enum as SQLEnum, ForeignKey, Integer, String, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
@@ -17,6 +17,7 @@ class TransferStatus(str, Enum):
     COMPLETED = "completed"
     FAILED = "failed"
     REVERSED = "reversed"
+    SKIPPED = "skipped"
 
 
 class Beneficiary(Base):
@@ -63,6 +64,7 @@ class SplitRule(Base):
     name: Mapped[str] = mapped_column(String(120), nullable=False)
     kind: Mapped[RuleKind] = mapped_column(SQLEnum(RuleKind, name="rule_kind"), nullable=False)
     amount: Mapped[int] = mapped_column(Integer, nullable=False)  # kobo or basis points
+    priority: Mapped[int] = mapped_column(Integer, default=10, server_default="10", nullable=False)
     is_savings: Mapped[bool] = mapped_column(default=False, nullable=False)
     is_active: Mapped[bool] = mapped_column(default=True, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
@@ -88,7 +90,36 @@ class LedgerEntry(Base):
     cycle_id: Mapped[int] = mapped_column(ForeignKey("pay_cycles.id", ondelete="CASCADE"), index=True)
     rule_id: Mapped[int | None] = mapped_column(ForeignKey("split_rules.id", ondelete="SET NULL"))
     amount_kobo: Mapped[int] = mapped_column(Integer, nullable=False)
+    available_amount_kobo: Mapped[int | None] = mapped_column(Integer)
+    reason: Mapped[str | None] = mapped_column(String(120))
     direction: Mapped[str] = mapped_column(String(20), nullable=False)
     status: Mapped[TransferStatus] = mapped_column(SQLEnum(TransferStatus, name="transfer_status"), default=TransferStatus.PENDING, nullable=False)
     provider_reference: Mapped[str | None] = mapped_column(String(120), unique=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
+class LedgerAccount(Base):
+    __tablename__ = "ledger_accounts"
+    __table_args__ = (UniqueConstraint("owner_user_id", "account_type", name="uq_ledger_account_owner_type"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    account_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    currency: Mapped[str] = mapped_column(String(3), default="NGN", nullable=False)
+
+
+class LedgerPosting(Base):
+    __tablename__ = "ledger_postings"
+    __table_args__ = (
+        UniqueConstraint("event_key", "side", name="uq_ledger_posting_event_side"),
+        CheckConstraint("side IN ('debit', 'credit')", name="ck_ledger_posting_side"),
+        CheckConstraint("amount_kobo > 0", name="ck_ledger_posting_amount_positive"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    ledger_entry_id: Mapped[int] = mapped_column(ForeignKey("ledger_entries.id", ondelete="CASCADE"), index=True, nullable=False)
+    event_key: Mapped[str] = mapped_column(String(160), nullable=False)
+    account_id: Mapped[int] = mapped_column(ForeignKey("ledger_accounts.id"), index=True, nullable=False)
+    side: Mapped[str] = mapped_column(String(6), nullable=False)
+    amount_kobo: Mapped[int] = mapped_column(Integer, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)

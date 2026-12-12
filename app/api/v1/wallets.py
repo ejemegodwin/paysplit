@@ -6,6 +6,7 @@ from app.core.database import get_db
 from app.core.dependencies import get_current_user
 from app.models import User, Wallet
 from app.schemas.wallet import WalletResponse
+from app.services.ledger import user_balance
 
 
 router = APIRouter(prefix="/wallets", tags=["Wallets"])
@@ -26,4 +27,11 @@ def get_my_wallet(
             detail="Wallet not found",
         )
 
-    return wallet
+    return WalletResponse(
+        id=wallet.id,
+        user_id=wallet.user_id,
+        currency=wallet.currency,
+        balance_kobo=user_balance(db, current_user.id, "salary"),
+        savings_balance_kobo=user_balance(db, current_user.id, "savings"),
+        created_at=wallet.created_at,
+    )

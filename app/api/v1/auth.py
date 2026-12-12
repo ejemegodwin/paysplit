@@ -51,7 +51,6 @@ def register_user(
     new_wallet = Wallet(
         user_id=new_user.id,
         currency="NGN",
-        balance_kobo=0,
     )
 
     db.add(new_wallet)

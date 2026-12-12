@@ -19,6 +19,7 @@ class RuleCreate(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     kind: RuleKind
     amount: int = Field(gt=0)  # fixed: kobo; percentage: basis points
+    priority: int = Field(default=10, ge=1, le=10)
     beneficiary_id: int | None = None
     is_savings: bool = False
 
@@ -50,6 +51,8 @@ class LedgerResponse(BaseModel):
     cycle_id: int
     rule_id: int | None
     amount_kobo: int
+    available_amount_kobo: int | None
+    reason: str | None
     direction: str
     status: TransferStatus
     provider_reference: str | None

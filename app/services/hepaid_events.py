@@ -3,9 +3,10 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models import (
-    CollectionAccount, LedgerEntry, PayCycle, TransferStatus, User, Wallet, WebhookReceipt,
+    CollectionAccount, LedgerEntry, PayCycle, TransferStatus, User, WebhookReceipt,
 )
 from app.services.split_engine import create_split_cycle
+from app.services.ledger import post_journal
 
 
 def apply_hepaid_event(event: dict, db: Session) -> tuple[bool, list[int]]:
@@ -54,19 +55,26 @@ def apply_hepaid_event(event: dict, db: Session) -> tuple[bool, list[int]]:
             raise HTTPException(400, "Invalid HePaid transfer event")
         entry = db.scalar(select(LedgerEntry).where(LedgerEntry.provider_reference == data["reference"]))
         if entry is not None:
-            wallet = db.scalar(select(Wallet).where(Wallet.user_id == entry.user_id).with_for_update())
             if event_type == "transfer.succeeded":
                 if entry.status == TransferStatus.PENDING:
+                    post_journal(
+                        db, entry, f"ledger-entry:{entry.id}:settled",
+                        None, "payout_pending", None, "provider_clearing", entry.amount_kobo,
+                    )
                     entry.status = TransferStatus.COMPLETED
             elif event_type == "transfer.failed":
-                if entry.status in {TransferStatus.PENDING, TransferStatus.COMPLETED}:
-                    if wallet:
-                        wallet.balance_kobo += entry.amount_kobo
+                if entry.status == TransferStatus.PENDING:
+                    post_journal(
+                        db, entry, f"ledger-entry:{entry.id}:failed-refund",
+                        None, "payout_pending", entry.user_id, "salary", entry.amount_kobo,
+                    )
                     entry.status = TransferStatus.FAILED
             elif event_type == "transfer.reversed":
                 if entry.status == TransferStatus.COMPLETED:
-                    if wallet:
-                        wallet.balance_kobo += entry.amount_kobo
+                    post_journal(
+                        db, entry, f"ledger-entry:{entry.id}:reversed-refund",
+                        None, "provider_clearing", entry.user_id, "salary", entry.amount_kobo,
+                    )
                     entry.status = TransferStatus.REVERSED
             _refresh_cycle_status(db, entry.cycle_id)
 
@@ -85,7 +93,16 @@ def _refresh_cycle_status(db: Session, cycle_id: int) -> None:
     )).all()
     if any(row.status == TransferStatus.PENDING for row in transfers):
         cycle.status = "processing"
-    elif any(row.status in {TransferStatus.FAILED, TransferStatus.REVERSED} for row in transfers):
-        cycle.status = "partial_failure"
+        return
+
+    rows = db.scalars(select(LedgerEntry).where(LedgerEntry.cycle_id == cycle_id)).all()
+    has_skipped = any(row.status == TransferStatus.SKIPPED for row in rows)
+    has_failed = any(row.status in {TransferStatus.FAILED, TransferStatus.REVERSED} for row in transfers)
+    has_successful_allocation = any(
+        row.direction in {"savings", "transfer"} and row.status == TransferStatus.COMPLETED
+        for row in rows
+    )
+    if has_skipped or has_failed:
+        cycle.status = "partially_completed" if has_successful_allocation else "failed"
     else:
         cycle.status = "completed"

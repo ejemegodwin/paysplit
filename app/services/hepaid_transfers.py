@@ -2,7 +2,8 @@ from sqlalchemy import select
 
 from app.core.database import SessionLocal
 from app.integrations.hepaid import HePaidClient, HePaidError
-from app.models import Beneficiary, LedgerEntry, PayCycle, SplitRule, TransferStatus, User, Wallet
+from app.models import Beneficiary, LedgerEntry, PayCycle, SplitRule, TransferStatus, User
+from app.services.ledger import post_journal
 
 
 def submit_pending_transfer(ledger_id: int) -> None:
@@ -49,16 +50,22 @@ def submit_pending_transfer(ledger_id: int) -> None:
 
         # Provider callbacks own the final status. The deterministic reference makes retries safe.
         if transfer.get("status") == "Succeeded":
-            entry.status = TransferStatus.COMPLETED
-            db.commit()
+            if entry.status == TransferStatus.PENDING:
+                post_journal(
+                    db, entry, f"ledger-entry:{entry.id}:settled",
+                    None, "payout_pending", None, "provider_clearing", entry.amount_kobo,
+                )
+                entry.status = TransferStatus.COMPLETED
+                db.commit()
 
 
 def _release_failed(db, entry: LedgerEntry) -> None:
     if entry.status != TransferStatus.PENDING:
         return
-    wallet = db.scalar(select(Wallet).where(Wallet.user_id == entry.user_id).with_for_update())
-    if wallet:
-        wallet.balance_kobo += entry.amount_kobo
+    post_journal(
+        db, entry, f"ledger-entry:{entry.id}:failed-refund",
+        None, "payout_pending", entry.user_id, "salary", entry.amount_kobo,
+    )
     entry.status = TransferStatus.FAILED
     cycle = db.get(PayCycle, entry.cycle_id)
     if cycle:

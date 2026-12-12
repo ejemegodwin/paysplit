@@ -22,14 +22,15 @@ SQLite is used by default. Set `DATABASE_URL` for PostgreSQL. Copy `.env.example
 - Register, login, and inspect the authenticated profile (`/api/v1/auth`). Passwords are hashed and protected routes require a bearer token.
 - Start Dojah KYC and receive signed Dojah webhook results (`/api/v1/kyc`, `/api/v1/webhooks/dojah/kyc`). Configure Dojah sandbox credentials and webhook secret to enable it.
 - Provision and retrieve a HePaid test collection account (`POST/GET /api/v1/payments/collection-account`). It uses synthetic test customer details and requires a provider-approved synthetic BVN or NIN in `HEPAID_TEST_IDENTITY_TYPE` and `HEPAID_TEST_IDENTITY_NUMBER`; do not enter real identity data. Configure a HePaid webhook at `/api/v1/webhooks/hepaid` if console access is available.
-- Manage owned beneficiaries and fixed/percentage rules (`/api/v1/beneficiaries`, `/api/v1/rules`). Fixed values use kobo; percentages use basis points (10000 = 100%). Savings allocations move into a separately tracked savings balance.
-- Execute an idempotent pay cycle via `/api/v1/cycles/execute`, inspect wallet at `/api/v1/wallets/me`, view ledger rows at `/api/v1/transactions`, and retrieve an owned cycle receipt at `/api/v1/cycles/{cycle_id}/receipt`.
+- Manage owned beneficiaries and fixed/percentage rules (`/api/v1/beneficiaries`, `/api/v1/rules`). Fixed values use kobo; percentages use basis points (10000 = 100%). Rules have priorities 1–10, execute in priority order, and reject duplicate destinations. Savings allocations move into a separately tracked savings balance.
+- Execute a development-only local simulation via `/api/v1/cycles/execute`; confirmed HePaid credits enter through the provider webhook or polling worker. Inspect wallet at `/api/v1/wallets/me`, view ledger rows at `/api/v1/transactions`, and retrieve a cycle receipt at `/api/v1/cycles/{cycle_id}/receipt`. Unaffordable allocations are recorded as skipped with requested/available amounts and a reason.
+- Record salary receipts, savings allocations, pending payouts, settlements and refunds as balanced debit/credit journal postings. Wallet salary and savings balances are read from the journal; existing activity is backfilled by migration.
 
-`/api/v1/cycles/execute` remains a development/manual accounting trigger; it does **not** prove a payment was received and never submits provider payouts. Only verified HePaid `virtual_account.credited` callbacks enter the provider-backed cycle flow. Do not use this deployment to move real money.
+`/api/v1/cycles/execute` does **not** prove a payment was received and is disabled outside development/test. Only confirmed HePaid virtual-account credits enter the provider-backed cycle flow. This is an assessment sandbox, not a production money-movement system.
 
 ## Required integrations and remaining assessment work
 
-The HePaid test secret is configured and was confirmed as a Test-mode secret key. The separate HePaid webhook signing secret is still required to accept incoming events. Transactional email, a durable job worker, password reset/session revocation, and live deployment still need configuration and implementation.
+The HePaid API credential supplied with the assessment was validated against its test environment. The separate HePaid webhook signing secret is still required to accept webhook events; the polling worker is the available fallback. Transactional email, durable background-job infrastructure, password reset/session revocation, and live deployment still need configuration or implementation.
 
 Set the following environment values for Dojah KYC and HePaid sandbox payments:
 
@@ -63,16 +64,16 @@ curl http://localhost:8000/api/v1/wallets/me -H 'Authorization: Bearer TOKEN'
 
 ## Design notes
 
-The ledger records amounts in integer kobo; percentage splits round down to the nearest kobo so rounding cannot create value. Any unallocated remainder stays in the wallet. A unique `(user_id, cycle_key)` constraint prevents a cycle from being credited twice. Outbound transfers remain pending until a real provider adapter and callback flow are implemented. A production payment flow should also use a dedicated collection account, provider idempotency keys, durable job processing, and reconciliation.
+Amounts are integer kobo; percentage allocations use the original cycle amount and round down. Rules execute by priority, and an unaffordable allocation is skipped while later rules are checked against remaining funds. A unique `(user_id, cycle_key)` constraint prevents duplicate cycle creation. Journal events post equal debit and credit amounts, and journal event keys are idempotent. This remains an assessment implementation and needs independent accounting/reconciliation review before production.
 
 ## Deployment / demo
 
-Deployment and a 3–5 minute end-to-end payment demo are not included because this checkout has no configured host or usable sandbox credentials. Once configured, run database migrations before serving `uvicorn app.main:app --host 0.0.0.0 --port $PORT`, then demo registration, KYC sandbox verification, beneficiary/rule setup, a confirmed sandbox pay-in, ledger/balance reconciliation, and provider transfer callback. The current code supports only the API portions explicitly listed as implemented above.
+No live deployment or provider-confirmed end-to-end pay-in/payout demo has been completed. The local cycle simulation demonstrates split logic but must be labelled as simulated. A real sandbox credit, resulting transfer reconciliation, and deployment still need to be demonstrated. Run database migrations before serving `uvicorn app.main:app --host 0.0.0.0 --port $PORT`.
 
 ## Tool choices
 
 - Python and FastAPI: typed HTTP API and generated OpenAPI documentation.
 - SQLAlchemy and Alembic: relational persistence and versioned schema changes.
 - SQLite for local development; PostgreSQL through `DATABASE_URL` for deployment.
-- Dojah integration points for Nigerian NIN/BVN identity checks. The integration remains disabled until real sandbox credentials are configured.
-- HePaid was named in the brief as a payment option, but no working test key was supplied; payment calls are intentionally not represented as completed.
+- Dojah integration for Nigerian identity verification. The full provider-approved identity and liveness flow still needs end-to-end confirmation.
+- HePaid: sandbox integration for virtual accounts, transfers and reconciliation. The webhook secret is unavailable; polling is supported as a fallback.

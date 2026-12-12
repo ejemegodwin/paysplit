@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, Integer, String, func
+from sqlalchemy import DateTime, ForeignKey, String, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -20,19 +20,6 @@ class Wallet(Base):
     currency: Mapped[str] = mapped_column(
         String(3),
         default="NGN",
-        nullable=False,
-    )
-
-    balance_kobo: Mapped[int] = mapped_column(
-        Integer,
-        default=0,
-        nullable=False,
-    )
-
-    savings_balance_kobo: Mapped[int] = mapped_column(
-        Integer,
-        default=0,
-        server_default="0",
         nullable=False,
     )
 
