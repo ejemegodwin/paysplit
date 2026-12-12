@@ -8,10 +8,11 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
+from sqlalchemy.exc import IntegrityError as SQLIntegrityError
 
 from app.core.database import Base, get_db
 from app.main import app
-from app.models import AdminActionToken, AdminUser, AuthActionToken, CollectionAccount, LedgerEntry, LedgerPosting, PayCycle, TransferStatus, User, Wallet
+from app.models import AdminActionToken, AdminUser, AuthActionToken, CollectionAccount, LedgerEntry, LedgerPosting, PayCycle, RuleKind, SplitRule, TransferStatus, User, Wallet
 from app.core.security import hash_password
 from app.models import NotificationOutbox
 
@@ -669,6 +670,26 @@ def test_savings_wallet_crud_target_progress_and_rule_link(client):
     assert details.json()["target_progress_basis_points"] == 2500
     assert client.get("/api/v1/wallets/savings", headers=headers).status_code == 200
     assert client.delete(f"/api/v1/wallets/savings/{wallet['id']}", headers=headers).status_code == 409
+
+
+def test_database_rejects_concurrent_duplicate_active_wallet_rules(client):
+    _register(client, "unique-rule@example.com")
+    _verify_email(client, "unique-rule@example.com")
+    db = TestingSessionLocal()
+    try:
+        user = db.query(User).filter(User.email == "unique-rule@example.com").one()
+        from app.models import SavingsWallet
+        wallet = db.query(SavingsWallet).filter(SavingsWallet.user_id == user.id).one()
+        db.add(SplitRule(user_id=user.id, wallet_id=wallet.id, name="first", kind=RuleKind.FIXED,
+                         amount=100, is_savings=True, is_active=True))
+        db.commit()
+        db.add(SplitRule(user_id=user.id, wallet_id=wallet.id, name="duplicate", kind=RuleKind.FIXED,
+                         amount=200, is_savings=True, is_active=True))
+        with pytest.raises(SQLIntegrityError):
+            db.commit()
+        db.rollback()
+    finally:
+        db.close()
 
 
 def test_savings_wallet_isolation_and_validation(client):

@@ -1,7 +1,7 @@
 from datetime import datetime
 from enum import Enum
 
-from sqlalchemy import CheckConstraint, DateTime, Enum as SQLEnum, ForeignKey, Integer, String, UniqueConstraint, func
+from sqlalchemy import CheckConstraint, DateTime, Enum as SQLEnum, ForeignKey, Index, Integer, String, UniqueConstraint, func, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
@@ -60,6 +60,18 @@ class WebhookReceipt(Base):
 
 class SplitRule(Base):
     __tablename__ = "split_rules"
+    __table_args__ = (
+        Index(
+            "uq_split_rule_wallet_destination", "wallet_id", unique=True,
+            sqlite_where=text("wallet_id IS NOT NULL AND is_savings = 1 AND is_active = 1"),
+            postgresql_where=text("wallet_id IS NOT NULL AND is_savings IS TRUE AND is_active IS TRUE"),
+        ),
+        Index(
+            "uq_split_rule_beneficiary_destination", "beneficiary_id", unique=True,
+            sqlite_where=text("beneficiary_id IS NOT NULL AND is_savings = 0 AND is_active = 1"),
+            postgresql_where=text("beneficiary_id IS NOT NULL AND is_savings IS FALSE AND is_active IS TRUE"),
+        ),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)

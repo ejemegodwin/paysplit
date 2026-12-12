@@ -120,7 +120,13 @@ def create_rule(body: RuleCreate, db: Session = Depends(get_db), user: User = De
     _ensure_destination_has_no_rule(db, user.id, body)
     item = SplitRule(user_id=user.id, **body.model_dump()); db.add(item); db.flush()
     record_audit(db, user_id=user.id, action="split_rule.created", resource_type="split_rule", resource_id=item.id)
-    db.commit(); db.refresh(item); return item
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "A split rule already exists for this destination; update that rule instead")
+    db.refresh(item)
+    return item
 
 
 @router.get("/rules", response_model=list[RuleResponse])
@@ -138,7 +144,13 @@ def update_rule(item_id: int, body: RuleCreate, db: Session = Depends(get_db), u
     _ensure_destination_has_no_rule(db, user.id, body, exclude_id=item.id)
     for key, value in body.model_dump().items(): setattr(item, key, value)
     record_audit(db, user_id=user.id, action="split_rule.updated", resource_type="split_rule", resource_id=item.id)
-    db.commit(); db.refresh(item); return item
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "A split rule already exists for this destination; update that rule instead")
+    db.refresh(item)
+    return item
 
 
 @router.delete("/rules/{item_id}", status_code=204)

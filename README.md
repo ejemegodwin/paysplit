@@ -80,7 +80,7 @@ curl http://localhost:8000/api/v1/wallets/me -H 'Authorization: Bearer TOKEN'
 
 ## Design notes
 
-Amounts are integer kobo; percentage allocations use the original cycle amount and round down. Rules execute by priority, and an unaffordable allocation is skipped while later rules are checked against remaining funds. A unique `(user_id, cycle_key)` constraint prevents duplicate cycle creation. Journal events post equal debit and credit amounts, and journal event keys are idempotent. This remains an assessment implementation and needs independent accounting/reconciliation review before production.
+Amounts are integer kobo; percentage allocations use the original cycle amount and round down. Rules execute by priority, and an unaffordable allocation is skipped while later rules are checked against remaining funds. Database uniqueness guards prevent concurrent duplicate active rules per Wallet/Beneficiary and duplicate cycle creation. Journal events post equal debit and credit amounts, and journal event keys are idempotent. This remains an assessment implementation and needs independent accounting/reconciliation review before production.
 
 ## Deployment / demo
 
