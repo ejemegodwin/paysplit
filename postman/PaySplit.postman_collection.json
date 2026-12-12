@@ -71,6 +71,15 @@
           }
         },
         {
+          "name": "Resolve Beneficiary bank account",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{access_token}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"bank_code\": \"001\",\n  \"account_number\": \"0123456789\"\n}" },
+            "url": "{{base_url}}/api/v1/beneficiaries/lookup"
+          }
+        },
+        {
           "name": "Create savings split rule",
           "request": {
             "method": "POST",

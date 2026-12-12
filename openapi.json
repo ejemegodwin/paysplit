@@ -832,6 +832,52 @@
         ]
       }
     },
+    "/api/v1/beneficiaries/lookup": {
+      "post": {
+        "tags": [
+          "Money movement"
+        ],
+        "summary": "Lookup Beneficiary Account",
+        "operationId": "lookup_beneficiary_account_api_v1_beneficiaries_lookup_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BeneficiaryLookupRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BeneficiaryLookupResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/beneficiaries/{item_id}": {
       "put": {
         "tags": [
@@ -2817,6 +2863,60 @@
             "minLength": 1,
             "title": "Name"
           },
+          "category": {
+            "type": "string",
+            "pattern": "^(Family|Personal|Rent|Utilities|Education|Bills|Other)$",
+            "title": "Category",
+            "default": "Other"
+          },
+          "bank_code": {
+            "type": "string",
+            "maxLength": 20,
+            "minLength": 1,
+            "title": "Bank Code"
+          },
+          "bank_name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bank Name"
+          },
+          "account_number": {
+            "type": "string",
+            "maxLength": 20,
+            "minLength": 6,
+            "pattern": "^[0-9]+$",
+            "title": "Account Number"
+          },
+          "narration": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Narration"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "bank_code",
+          "account_number"
+        ],
+        "title": "BeneficiaryCreate"
+      },
+      "BeneficiaryLookupRequest": {
+        "properties": {
           "bank_code": {
             "type": "string",
             "maxLength": 20,
@@ -2833,11 +2933,34 @@
         },
         "type": "object",
         "required": [
-          "name",
           "bank_code",
           "account_number"
         ],
-        "title": "BeneficiaryCreate"
+        "title": "BeneficiaryLookupRequest"
+      },
+      "BeneficiaryLookupResponse": {
+        "properties": {
+          "account_name": {
+            "type": "string",
+            "title": "Account Name"
+          },
+          "bank_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bank Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "account_name"
+        ],
+        "title": "BeneficiaryLookupResponse"
       },
       "BeneficiaryResponse": {
         "properties": {
@@ -2847,11 +2970,29 @@
             "minLength": 1,
             "title": "Name"
           },
+          "category": {
+            "type": "string",
+            "pattern": "^(Family|Personal|Rent|Utilities|Education|Bills|Other)$",
+            "title": "Category",
+            "default": "Other"
+          },
           "bank_code": {
             "type": "string",
             "maxLength": 20,
             "minLength": 1,
             "title": "Bank Code"
+          },
+          "bank_name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bank Name"
           },
           "account_number": {
             "type": "string",
@@ -2859,6 +3000,18 @@
             "minLength": 6,
             "pattern": "^[0-9]+$",
             "title": "Account Number"
+          },
+          "narration": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Narration"
           },
           "id": {
             "type": "integer",

@@ -202,6 +202,29 @@ def test_user_data_export_is_scoped_and_excludes_credentials(client):
     assert "export-other@example.com" not in response.text
 
 
+def test_beneficiary_lookup_uses_hepaid_adapter_without_saving(client, monkeypatch):
+    _register(client, "lookup@example.com")
+    _verify_email(client, "lookup@example.com")
+    token = client.post("/api/v1/auth/login", json={
+        "email": "lookup@example.com", "password": "TestPassword123!",
+    }).json()["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+
+    class FakeHePaidClient:
+        def resolve_bank_account(self, bank_code, account_number):
+            assert bank_code == "001"
+            assert account_number == "0123456789"
+            return {"accountName": "Jane Doe", "bankName": "Sandbox Bank"}
+
+    monkeypatch.setattr("app.api.v1.finance.HePaidClient", FakeHePaidClient)
+    response = client.post("/api/v1/beneficiaries/lookup", headers=headers, json={
+        "bank_code": "001", "account_number": "0123456789",
+    })
+    assert response.status_code == 200
+    assert response.json() == {"account_name": "Jane Doe", "bank_name": "Sandbox Bank"}
+    assert client.get("/api/v1/beneficiaries", headers=headers).json() == []
+
+
 def test_email_verification_and_profile_setup(client):
     _register(client, "verify@example.com")
     token = _verification_token("verify@example.com")

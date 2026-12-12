@@ -26,8 +26,11 @@ class Beneficiary(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     name: Mapped[str] = mapped_column(String(120), nullable=False)
+    category: Mapped[str] = mapped_column(String(24), nullable=False, default="Other", server_default="Other")
     bank_code: Mapped[str] = mapped_column(String(20), nullable=False)
+    bank_name: Mapped[str | None] = mapped_column(String(120))
     account_number: Mapped[str] = mapped_column(String(20), nullable=False)
+    narration: Mapped[str | None] = mapped_column(String(120))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
 

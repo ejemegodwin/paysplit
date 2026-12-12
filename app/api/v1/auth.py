@@ -387,8 +387,11 @@ def export_my_data(db: Session = Depends(get_db), current_user: User = Depends(g
         "beneficiaries": [{
             "id": item.id,
             "name": item.name,
+            "category": item.category,
             "bank_code": item.bank_code,
+            "bank_name": item.bank_name,
             "account_number": item.account_number,
+            "narration": item.narration,
             "created_at": item.created_at,
         } for item in beneficiaries],
         "split_rules": [{

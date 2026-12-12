@@ -12,12 +12,13 @@ from app.core.config import settings
 from app.core.database import get_db
 from app.core.dependencies import get_current_user, get_email_verified_user
 from app.models import Beneficiary, LedgerEntry, PayCycle, SavingsWallet, SplitRule, TransferStatus, User, Wallet
-from app.schemas.finance import BeneficiaryCreate, BeneficiaryResponse, CycleReceipt, CycleRequest, LedgerResponse, ManualRunRequest, RuleCreate, RuleResponse, SplitPreviewResponse
+from app.schemas.finance import BeneficiaryCreate, BeneficiaryLookupRequest, BeneficiaryLookupResponse, BeneficiaryResponse, CycleReceipt, CycleRequest, LedgerResponse, ManualRunRequest, RuleCreate, RuleResponse, SplitPreviewResponse
 from app.services.ledger import user_balance
 from app.services.audit import record_audit
 from app.services.hepaid_transfers import submit_pending_transfer
 from app.services.split_engine import build_split_plan, create_manual_split_cycle, create_split_cycle
 from app.services.statement_pdf import render_statement_pdf
+from app.integrations.hepaid import HePaidClient, HePaidError
 
 router = APIRouter(tags=["Money movement"])
 
@@ -68,6 +69,25 @@ def create_beneficiary(body: BeneficiaryCreate, db: Session = Depends(get_db), u
     item = Beneficiary(user_id=user.id, **body.model_dump()); db.add(item); db.flush()
     record_audit(db, user_id=user.id, action="beneficiary.created", resource_type="beneficiary", resource_id=item.id)
     db.commit(); db.refresh(item); return item
+
+
+@router.post("/beneficiaries/lookup", response_model=BeneficiaryLookupResponse)
+def lookup_beneficiary_account(body: BeneficiaryLookupRequest, user: User = Depends(get_email_verified_user)):
+    del user  # Identity gates access; the account lookup itself never stores or transfers funds.
+    try:
+        result = HePaidClient().resolve_bank_account(body.bank_code, body.account_number)
+    except HePaidError as exc:
+        if exc.retriable:
+            raise HTTPException(503, "Bank account lookup is temporarily unavailable")
+        raise HTTPException(422, "Bank account details could not be resolved")
+    account_name = result.get("accountName")
+    if not isinstance(account_name, str) or not account_name.strip():
+        raise HTTPException(422, "Provider did not return an account name")
+    bank_name = result.get("bankName")
+    return BeneficiaryLookupResponse(
+        account_name=account_name.strip(),
+        bank_name=bank_name.strip() if isinstance(bank_name, str) and bank_name.strip() else None,
+    )
 
 
 @router.get("/beneficiaries", response_model=list[BeneficiaryResponse])

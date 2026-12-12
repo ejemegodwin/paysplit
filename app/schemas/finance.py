@@ -5,14 +5,27 @@ from app.models.finance import RuleKind, TransferStatus
 
 class BeneficiaryCreate(BaseModel):
     name: str = Field(min_length=1, max_length=120)
+    category: str = Field(default="Other", pattern=r"^(Family|Personal|Rent|Utilities|Education|Bills|Other)$")
     bank_code: str = Field(min_length=1, max_length=20)
+    bank_name: str | None = Field(default=None, max_length=120)
     account_number: str = Field(min_length=6, max_length=20, pattern=r"^[0-9]+$")
+    narration: str | None = Field(default=None, max_length=120)
 
 
 class BeneficiaryResponse(BeneficiaryCreate):
     id: int
     created_at: datetime
     model_config = ConfigDict(from_attributes=True)
+
+
+class BeneficiaryLookupRequest(BaseModel):
+    bank_code: str = Field(min_length=1, max_length=20)
+    account_number: str = Field(min_length=6, max_length=20, pattern=r"^[0-9]+$")
+
+
+class BeneficiaryLookupResponse(BaseModel):
+    account_name: str
+    bank_name: str | None = None
 
 
 class RuleCreate(BaseModel):
