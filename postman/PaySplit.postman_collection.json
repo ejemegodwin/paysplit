@@ -95,6 +95,10 @@
         {
           "name": "Transactions",
           "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{access_token}}" }], "url": "{{base_url}}/api/v1/transactions?limit=50&offset=0" }
+        },
+        {
+          "name": "Download PDF receipt (replace transaction ID)",
+          "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{access_token}}" }], "url": "{{base_url}}/api/v1/transactions/1/receipt.pdf" }
         }
       ]
     },

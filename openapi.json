@@ -1566,6 +1566,51 @@
         }
       }
     },
+    "/api/v1/transactions/{transaction_id}/receipt.pdf": {
+      "get": {
+        "tags": [
+          "Money movement"
+        ],
+        "summary": "Download Transaction Receipt Pdf",
+        "operationId": "download_transaction_receipt_pdf_api_v1_transactions__transaction_id__receipt_pdf_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "transaction_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Transaction Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/cycles/{cycle_id}/receipt": {
       "get": {
         "tags": [

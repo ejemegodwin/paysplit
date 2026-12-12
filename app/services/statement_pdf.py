@@ -9,10 +9,10 @@ def _pdf_literal(value: object) -> bytes:
     return text.encode("ascii")
 
 
-def render_statement_pdf(start_date: date, end_date: date, rows: list[dict]) -> bytes:
+def render_statement_pdf(start_date: date, end_date: date, rows: list[dict], *, title: str = "PaySplit Account Statement") -> bytes:
     """Render a small, dependency-free, paginated PDF statement."""
     report_lines = [
-        "PaySplit Account Statement",
+        title,
         f"Period: {start_date.isoformat()} to {end_date.isoformat()} (UTC)",
         "Amounts are shown in NGN kobo.",
         "ID | DATE (UTC) | TYPE | AMOUNT | STATUS | SOURCE -> DESTINATION | REFERENCE",

@@ -433,6 +433,9 @@ def test_split_cycle_obeys_priority_and_skips_unaffordable_rules(client):
     assert receipt.status_code == 200
     assert "text/csv" in receipt.headers["content-type"]
     assert "Salary account" in receipt.text
+    pdf_receipt = client.get(f"/api/v1/transactions/{income_id}/receipt.pdf", headers=headers)
+    assert pdf_receipt.status_code == 200
+    assert pdf_receipt.content.startswith(b"%PDF-1.4")
 
     day = rows[0]["created_at"][:10]
     statement = client.get("/api/v1/statements.csv", headers=headers, params={

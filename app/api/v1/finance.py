@@ -384,6 +384,40 @@ def download_transaction_receipt(
     )
 
 
+@router.get("/transactions/{transaction_id}/receipt.pdf")
+def download_transaction_receipt_pdf(
+    transaction_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    entry = db.scalar(select(LedgerEntry).where(
+        LedgerEntry.id == transaction_id,
+        LedgerEntry.user_id == user.id,
+    ))
+    if entry is None:
+        raise HTTPException(404, "Transaction not found")
+    if entry.status != TransferStatus.COMPLETED:
+        raise HTTPException(409, "A downloadable receipt is available only for completed transactions")
+    row = {
+        "id": entry.id,
+        "created_at": entry.created_at.isoformat(),
+        "direction": entry.direction,
+        "amount_kobo": entry.amount_kobo,
+        "status": entry.status.value,
+        "source_name": entry.source_name,
+        "destination_name": entry.destination_name,
+        "provider_reference": _csv_cell(entry.provider_reference or ""),
+    }
+    content = render_statement_pdf(
+        entry.created_at.date(), entry.created_at.date(), [row], title="PaySplit Transaction Receipt",
+    )
+    return Response(
+        content=content,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="paysplit-receipt-{entry.id}.pdf"'},
+    )
+
+
 @router.get("/cycles/{cycle_id}/receipt", response_model=CycleReceipt)
 def cycle_receipt(cycle_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     cycle = db.scalar(select(PayCycle).where(PayCycle.id == cycle_id, PayCycle.user_id == user.id))
