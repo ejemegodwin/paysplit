@@ -2,6 +2,7 @@ import pytest
 import re
 import calendar
 from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
@@ -10,7 +11,7 @@ from sqlalchemy.pool import StaticPool
 
 from app.core.database import Base, get_db
 from app.main import app
-from app.models import AdminActionToken, AdminUser, AuthActionToken, CollectionAccount, LedgerPosting, User, Wallet
+from app.models import AdminActionToken, AdminUser, AuthActionToken, CollectionAccount, LedgerEntry, LedgerPosting, PayCycle, TransferStatus, User, Wallet
 from app.core.security import hash_password
 from app.models import NotificationOutbox
 
@@ -928,5 +929,39 @@ def test_notification_outbox_retries_failed_delivery(client, monkeypatch):
         event = db.query(NotificationOutbox).one()
         assert event.status == "sent"
         assert event.attempts == 2
+    finally:
+        db.close()
+
+
+def test_scheduled_email_jobs_queue_upcoming_and_monthly_summaries(client):
+    _register(client, "scheduled-email@example.com")
+    db = TestingSessionLocal()
+    try:
+        user = db.query(User).filter(User.email == "scheduled-email@example.com").one()
+        user.email_verified = True
+        user.expected_salary_day = 1
+        cycle = PayCycle(user_id=user.id, cycle_key="previous-month", amount_kobo=100000, status="completed")
+        db.add(cycle)
+        db.flush()
+        db.add_all([
+            LedgerEntry(user_id=user.id, cycle_id=cycle.id, amount_kobo=100000, direction="income",
+                        source_name="Salary payer", status=TransferStatus.COMPLETED,
+                        provider_reference="scheduled-income", created_at=datetime(2026, 12, 10, 12)),
+            LedgerEntry(user_id=user.id, cycle_id=cycle.id, amount_kobo=25000, direction="savings",
+                        status=TransferStatus.COMPLETED, created_at=datetime(2026, 12, 10, 12)),
+        ])
+        db.commit()
+        from app.workers.notification_sender import enqueue_scheduled_notifications
+        fake_now = datetime(2027, 1, 1, 8, tzinfo=ZoneInfo("Africa/Lagos"))
+        enqueue_scheduled_notifications(db, fake_now)
+        db.commit()
+        enqueue_scheduled_notifications(db, fake_now)
+        db.commit()
+        events = db.query(NotificationOutbox).filter(NotificationOutbox.user_id == user.id).all()
+        event_by_type = {event.event_type: event for event in events}
+        assert set(event_by_type) == {"upcoming_split", "monthly_summary"}
+        assert event_by_type["monthly_summary"].payload["received_kobo"] == 100000
+        assert event_by_type["monthly_summary"].payload["allocated_kobo"] == 25000
+        assert event_by_type["upcoming_split"].payload["expected_date"] == "2027-01-01"
     finally:
         db.close()
