@@ -1,0 +1,121 @@
+{
+  "info": {
+    "name": "PaySplit API",
+    "description": "Customer onboarding, Wallet/rule configuration, split execution, reconciliation, and admin inspection. Use sandbox accounts only.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "base_url", "value": "http://127.0.0.1:8000" },
+    { "key": "access_token", "value": "" },
+    { "key": "admin_token", "value": "" },
+    { "key": "wallet_id", "value": "1" },
+    { "key": "beneficiary_id", "value": "1" },
+    { "key": "user_id", "value": "1" }
+  ],
+  "item": [
+    {
+      "name": "Customer auth",
+      "item": [
+        {
+          "name": "Register",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"first_name\": \"Demo\",\n  \"last_name\": \"User\",\n  \"email\": \"demo@example.com\",\n  \"password\": \"ChangeThisPassword123!\"\n}" },
+            "url": "{{base_url}}/api/v1/auth/register"
+          }
+        },
+        {
+          "name": "Verify email (paste emailed token)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"token\": \"PASTE_ONE_TIME_TOKEN\"\n}" },
+            "url": "{{base_url}}/api/v1/auth/verify-email"
+          }
+        },
+        {
+          "name": "Login",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["if (pm.response.code === 200) pm.collectionVariables.set('access_token', pm.response.json().access_token);"] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"email\": \"demo@example.com\",\n  \"password\": \"ChangeThisPassword123!\"\n}" },
+            "url": "{{base_url}}/api/v1/auth/login"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Customer money features",
+      "item": [
+        {
+          "name": "List savings Wallets",
+          "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{access_token}}" }], "url": "{{base_url}}/api/v1/wallets/savings" }
+        },
+        {
+          "name": "Create savings Wallet",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{access_token}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"name\": \"Emergency fund\",\n  \"category\": \"Emergency\",\n  \"target_amount_kobo\": 25000000\n}" },
+            "url": "{{base_url}}/api/v1/wallets/savings"
+          }
+        },
+        {
+          "name": "Create savings split rule",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{access_token}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"name\": \"Emergency allocation\",\n  \"kind\": \"fixed\",\n  \"amount\": 500000,\n  \"priority\": 1,\n  \"is_savings\": true,\n  \"wallet_id\": {{wallet_id}}\n}" },
+            "url": "{{base_url}}/api/v1/rules"
+          }
+        },
+        {
+          "name": "Preview Run Now",
+          "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{access_token}}" }], "url": "{{base_url}}/api/v1/cycles/preview" }
+        },
+        {
+          "name": "Run Now",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{access_token}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"cycle_key\": \"manual-demo-cycle-001\"\n}" },
+            "url": "{{base_url}}/api/v1/cycles/run-now"
+          }
+        },
+        {
+          "name": "Reconciliation report",
+          "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{access_token}}" }], "url": "{{base_url}}/api/v1/reconciliation/me" }
+        },
+        {
+          "name": "Transactions",
+          "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{access_token}}" }], "url": "{{base_url}}/api/v1/transactions?limit=50&offset=0" }
+        }
+      ]
+    },
+    {
+      "name": "Admin (create using python -m app.cli create-admin)",
+      "item": [
+        {
+          "name": "Admin login",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["if (pm.response.code === 200) pm.collectionVariables.set('admin_token', pm.response.json().access_token);"] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"email\": \"admin@example.com\",\n  \"password\": \"PASTE_ADMIN_PASSWORD\"\n}" },
+            "url": "{{base_url}}/api/v1/admin/auth/login"
+          }
+        },
+        {
+          "name": "Admin overview",
+          "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{admin_token}}" }], "url": "{{base_url}}/api/v1/admin/overview" }
+        },
+        {
+          "name": "Search salary transactions",
+          "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{admin_token}}" }], "url": "{{base_url}}/api/v1/admin/salary-transactions?user_id={{user_id}}&limit=50&offset=0" }
+        }
+      ]
+    }
+  ]
+}

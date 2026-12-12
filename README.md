@@ -1,6 +1,6 @@
 # PaySplit API
 
-FastAPI backend for salary split rules, wallet accounting, and identity verification. Amounts are stored as integer kobo. Generated API reference: `/docs`; OpenAPI JSON: `/openapi.json`.
+FastAPI backend for salary split rules, wallet accounting, and identity verification. Amounts are stored as integer kobo. Generated API reference: `/docs`; OpenAPI JSON: `/openapi.json`. The checked-in OpenAPI export is `openapi.json`; a runnable Postman collection is in `postman/PaySplit.postman_collection.json`.
 
 ## Run locally
 
