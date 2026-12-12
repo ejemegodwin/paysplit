@@ -1,6 +1,6 @@
 from app.models.user import AuthActionToken, User
 from app.models.kyc import KYCStatus, KYCVerification
-from app.models.wallet import Wallet
+from app.models.wallet import SavingsWallet, Wallet
 from app.models.finance import Beneficiary, CollectionAccount, WebhookReceipt, SplitRule, PayCycle, LedgerEntry, LedgerAccount, LedgerPosting, RuleKind, TransferStatus
 
 __all__ = [
@@ -8,5 +8,5 @@ __all__ = [
     "AuthActionToken",
     "KYCStatus",
     "KYCVerification",
-    "Wallet", "Beneficiary", "CollectionAccount", "WebhookReceipt", "SplitRule", "PayCycle", "LedgerEntry", "LedgerAccount", "LedgerPosting", "RuleKind", "TransferStatus",
+    "Wallet", "SavingsWallet", "Beneficiary", "CollectionAccount", "WebhookReceipt", "SplitRule", "PayCycle", "LedgerEntry", "LedgerAccount", "LedgerPosting", "RuleKind", "TransferStatus",
 ]

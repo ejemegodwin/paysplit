@@ -524,3 +524,76 @@ def test_get_my_wallet(client):
     assert response.json()["currency"] == "NGN"
     assert response.json()["balance_kobo"] == 0
     assert response.json()["user_id"] > 0
+
+
+def test_savings_wallet_crud_target_progress_and_rule_link(client):
+    _register(client, "goals@example.com")
+    _verify_email(client, "goals@example.com")
+    token = client.post("/api/v1/auth/login", json={
+        "email": "goals@example.com", "password": "TestPassword123!",
+    }).json()["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+
+    created = client.post("/api/v1/wallets/savings", headers=headers, json={
+        "name": "Emergency fund", "category": "Emergency",
+        "description": "Unexpected expenses", "target_amount_kobo": 200000,
+    })
+    assert created.status_code == 201
+    wallet = created.json()
+    assert wallet["balance_kobo"] == 0
+    assert wallet["target_progress_basis_points"] == 0
+
+    rule = client.post("/api/v1/rules", headers=headers, json={
+        "name": "Emergency fund allocation", "kind": "fixed", "amount": 50000,
+        "priority": 1, "is_savings": True, "wallet_id": wallet["id"],
+    })
+    assert rule.status_code == 201
+    assert rule.json()["wallet_id"] == wallet["id"]
+
+    duplicate = client.post("/api/v1/rules", headers=headers, json={
+        "name": "Duplicate rule", "kind": "fixed", "amount": 10000,
+        "priority": 2, "is_savings": True, "wallet_id": wallet["id"],
+    })
+    assert duplicate.status_code == 409
+
+    db = TestingSessionLocal()
+    try:
+        db.query(User).filter(User.email == "goals@example.com").update({User.is_kyc_verified: True})
+        db.commit()
+    finally:
+        db.close()
+    cycle = client.post("/api/v1/cycles/execute", headers=headers, json={
+        "cycle_key": "wallet-goal-funding", "amount_kobo": 100000,
+    })
+    assert cycle.status_code == 201
+
+    details = client.get(f"/api/v1/wallets/savings/{wallet['id']}", headers=headers)
+    assert details.status_code == 200
+    assert details.json()["balance_kobo"] == 50000
+    assert details.json()["target_progress_basis_points"] == 2500
+    assert client.get("/api/v1/wallets/savings", headers=headers).status_code == 200
+    assert client.delete(f"/api/v1/wallets/savings/{wallet['id']}", headers=headers).status_code == 409
+
+
+def test_savings_wallet_isolation_and_validation(client):
+    _register(client, "wallet-owner@example.com")
+    _register(client, "wallet-other@example.com")
+    _verify_email(client, "wallet-owner@example.com")
+    _verify_email(client, "wallet-other@example.com")
+    owner_token = client.post("/api/v1/auth/login", json={
+        "email": "wallet-owner@example.com", "password": "TestPassword123!",
+    }).json()["access_token"]
+    other_token = client.post("/api/v1/auth/login", json={
+        "email": "wallet-other@example.com", "password": "TestPassword123!",
+    }).json()["access_token"]
+    owner_headers = {"Authorization": f"Bearer {owner_token}"}
+    other_headers = {"Authorization": f"Bearer {other_token}"}
+    made = client.post("/api/v1/wallets/savings", headers=owner_headers, json={
+        "name": "Travel", "category": "Travel",
+    })
+    assert made.status_code == 201
+    wallet_id = made.json()["id"]
+    assert client.get(f"/api/v1/wallets/savings/{wallet_id}", headers=other_headers).status_code == 404
+    assert client.post("/api/v1/wallets/savings", headers=owner_headers, json={
+        "name": "Invalid", "category": "Crypto",
+    }).status_code == 422

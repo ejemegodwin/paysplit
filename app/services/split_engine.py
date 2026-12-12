@@ -2,7 +2,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models import Beneficiary, LedgerEntry, PayCycle, RuleKind, SplitRule, TransferStatus, User, Wallet
+from app.models import Beneficiary, LedgerEntry, PayCycle, RuleKind, SavingsWallet, SplitRule, TransferStatus, User, Wallet
 from app.services.ledger import post_journal, user_balance
 
 
@@ -18,9 +18,25 @@ def build_split_plan(db: Session, user: User, amount_kobo: int) -> tuple[list[Sp
         if requested <= 0:
             continue
         beneficiary = db.scalar(select(Beneficiary).where(Beneficiary.id == rule.beneficiary_id)) if rule.beneficiary_id else None
+        savings_wallet = None
         if rule.is_savings:
-            destination_name = rule.name
-            destination_detail = "PaySplit savings wallet"
+            if rule.wallet_id is None:
+                savings_wallet = db.scalar(select(SavingsWallet).where(
+                    SavingsWallet.user_id == user.id,
+                    SavingsWallet.is_active.is_(True),
+                ).order_by(SavingsWallet.id))
+                if savings_wallet is None:
+                    savings_wallet = SavingsWallet(user_id=user.id, name="Savings", category="Savings")
+                    db.add(savings_wallet)
+                    db.flush()
+                rule.wallet_id = savings_wallet.id
+            savings_wallet = db.scalar(select(SavingsWallet).where(
+                SavingsWallet.id == rule.wallet_id,
+                SavingsWallet.user_id == user.id,
+                SavingsWallet.is_active.is_(True),
+            )) if rule.wallet_id else None
+            destination_name = savings_wallet.name if savings_wallet else rule.name
+            destination_detail = f"PaySplit {savings_wallet.category} wallet" if savings_wallet else "Savings wallet unavailable"
         elif beneficiary:
             destination_name = beneficiary.name
             destination_detail = f"Bank code {beneficiary.bank_code}; account ending {beneficiary.account_number[-4:]}"
@@ -31,6 +47,8 @@ def build_split_plan(db: Session, user: User, amount_kobo: int) -> tuple[list[Sp
         reason = None
         if not user.is_kyc_verified and not rule.is_savings:
             reason = "kyc_required"
+        elif rule.is_savings and savings_wallet is None:
+            reason = "wallet_unavailable"
         elif not rule.is_savings and beneficiary is None:
             reason = "beneficiary_unavailable"
         elif requested > available:
@@ -39,6 +57,7 @@ def build_split_plan(db: Session, user: User, amount_kobo: int) -> tuple[list[Sp
         plan.append({
             "rule": rule,
             "beneficiary": beneficiary,
+            "savings_wallet": savings_wallet,
             "requested": requested,
             "available": available,
             "reason": reason,
@@ -172,6 +191,7 @@ def _execute_cycle(
         post_journal(
             db, row, f"ledger-entry:{row.id}:allocation",
             user.id, "salary", user.id if rule.is_savings else None, destination_type, amount,
+            credit_wallet_id=allocation["savings_wallet"].id if rule.is_savings else None,
         )
         entries.append(row)
         has_pending_transfer = has_pending_transfer or direction == "transfer"

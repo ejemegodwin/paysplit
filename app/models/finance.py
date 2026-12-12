@@ -61,6 +61,7 @@ class SplitRule(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     beneficiary_id: Mapped[int | None] = mapped_column(ForeignKey("beneficiaries.id", ondelete="SET NULL"))
+    wallet_id: Mapped[int | None] = mapped_column(ForeignKey("savings_wallets.id", ondelete="SET NULL"))
     name: Mapped[str] = mapped_column(String(120), nullable=False)
     kind: Mapped[RuleKind] = mapped_column(SQLEnum(RuleKind, name="rule_kind"), nullable=False)
     amount: Mapped[int] = mapped_column(Integer, nullable=False)  # kobo or basis points
@@ -105,10 +106,11 @@ class LedgerEntry(Base):
 
 class LedgerAccount(Base):
     __tablename__ = "ledger_accounts"
-    __table_args__ = (UniqueConstraint("owner_user_id", "account_type", name="uq_ledger_account_owner_type"),)
+    __table_args__ = (UniqueConstraint("owner_user_id", "account_type", "wallet_id", name="uq_ledger_account_owner_type_wallet"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     owner_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    wallet_id: Mapped[int | None] = mapped_column(ForeignKey("savings_wallets.id", ondelete="CASCADE"), index=True)
     account_type: Mapped[str] = mapped_column(String(32), nullable=False)
     currency: Mapped[str] = mapped_column(String(3), default="NGN", nullable=False)
 

@@ -16,7 +16,7 @@ from app.core.security import (
     hash_password,
     verify_password,
 )
-from app.models import AuthActionToken, User, Wallet
+from app.models import AuthActionToken, SavingsWallet, User, Wallet
 from app.services.email_delivery import EmailDeliveryError, send_email
 from app.schemas.auth import (
     EmailRequest,
@@ -150,6 +150,7 @@ def register_user(
     )
 
     db.add(new_wallet)
+    db.add(SavingsWallet(user_id=new_user.id, name="Savings", category="Savings"))
     raw_token = _issue_token(db, new_user, "verify_email", EMAIL_VERIFY_TTL)
     db.commit()
     db.refresh(new_user)

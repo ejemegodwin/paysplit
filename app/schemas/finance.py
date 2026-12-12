@@ -21,6 +21,7 @@ class RuleCreate(BaseModel):
     amount: int = Field(gt=0)  # fixed: kobo; percentage: basis points
     priority: int = Field(default=10, ge=1, le=10)
     beneficiary_id: int | None = None
+    wallet_id: int | None = None
     is_savings: bool = False
 
     @model_validator(mode="after")
@@ -29,6 +30,8 @@ class RuleCreate(BaseModel):
             raise ValueError("Percentage uses basis points; maximum is 10000")
         if self.is_savings and self.beneficiary_id is not None:
             raise ValueError("Savings rules cannot have a beneficiary")
+        if not self.is_savings and self.wallet_id is not None:
+            raise ValueError("Transfer rules cannot have a savings wallet")
         if not self.is_savings and self.beneficiary_id is None:
             raise ValueError("Transfer rules require a beneficiary")
         return self

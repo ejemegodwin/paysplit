@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.dependencies import get_current_user, get_email_verified_user
-from app.models import Beneficiary, LedgerEntry, PayCycle, SplitRule, TransferStatus, User, Wallet
+from app.models import Beneficiary, LedgerEntry, PayCycle, SavingsWallet, SplitRule, TransferStatus, User, Wallet
 from app.schemas.finance import BeneficiaryCreate, BeneficiaryResponse, CycleReceipt, CycleRequest, LedgerResponse, ManualRunRequest, RuleCreate, RuleResponse, SplitPreviewResponse
 from app.services.ledger import user_balance
 from app.services.hepaid_transfers import submit_pending_transfer
@@ -30,13 +30,36 @@ def _csv_cell(value):
 def _ensure_destination_has_no_rule(db: Session, user_id: int, body: RuleCreate, exclude_id: int | None = None):
     query = select(SplitRule.id).where(SplitRule.user_id == user_id)
     if body.is_savings:
-        query = query.where(SplitRule.is_savings.is_(True))
+        query = query.where(SplitRule.wallet_id == body.wallet_id)
     else:
         query = query.where(SplitRule.beneficiary_id == body.beneficiary_id)
     if exclude_id is not None:
         query = query.where(SplitRule.id != exclude_id)
     if db.scalar(query):
         raise HTTPException(409, "A split rule already exists for this destination; update that rule instead")
+
+
+def _resolve_savings_wallet(db: Session, user_id: int, body: RuleCreate) -> RuleCreate:
+    if not body.is_savings:
+        return body
+    wallet_id = body.wallet_id
+    if wallet_id is None:
+        default_wallet = db.scalar(select(SavingsWallet).where(
+            SavingsWallet.user_id == user_id,
+            SavingsWallet.is_active.is_(True),
+        ).order_by(SavingsWallet.id))
+        if default_wallet is None:
+            default_wallet = SavingsWallet(user_id=user_id, name="Savings", category="Savings")
+            db.add(default_wallet)
+            db.flush()
+        wallet_id = default_wallet.id
+    elif db.scalar(select(SavingsWallet.id).where(
+        SavingsWallet.id == wallet_id,
+        SavingsWallet.user_id == user_id,
+        SavingsWallet.is_active.is_(True),
+    )) is None:
+        raise HTTPException(404, "Savings wallet not found")
+    return body.model_copy(update={"wallet_id": wallet_id})
 
 
 @router.post("/beneficiaries", response_model=BeneficiaryResponse, status_code=201)
@@ -66,6 +89,7 @@ def delete_beneficiary(item_id: int, db: Session = Depends(get_db), user: User =
 
 @router.post("/rules", response_model=RuleResponse, status_code=201)
 def create_rule(body: RuleCreate, db: Session = Depends(get_db), user: User = Depends(get_email_verified_user)):
+    body = _resolve_savings_wallet(db, user.id, body)
     if body.beneficiary_id is not None and db.scalar(select(Beneficiary.id).where(Beneficiary.id == body.beneficiary_id, Beneficiary.user_id == user.id)) is None:
         raise HTTPException(404, "Beneficiary not found")
     _ensure_destination_has_no_rule(db, user.id, body)
@@ -81,6 +105,7 @@ def list_rules(db: Session = Depends(get_db), user: User = Depends(get_current_u
 def update_rule(item_id: int, body: RuleCreate, db: Session = Depends(get_db), user: User = Depends(get_email_verified_user)):
     item = db.scalar(select(SplitRule).where(SplitRule.id == item_id, SplitRule.user_id == user.id))
     if item is None: raise HTTPException(404, "Split rule not found")
+    body = _resolve_savings_wallet(db, user.id, body)
     if body.beneficiary_id is not None and db.scalar(select(Beneficiary.id).where(Beneficiary.id == body.beneficiary_id, Beneficiary.user_id == user.id)) is None:
         raise HTTPException(404, "Beneficiary not found")
     _ensure_destination_has_no_rule(db, user.id, body, exclude_id=item.id)
