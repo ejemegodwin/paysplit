@@ -9,6 +9,7 @@ class Settings(BaseSettings):
     DEBUG: bool = True
 
     DATABASE_URL: str = "sqlite:///./paysplit.db"
+    MIGRATION_DATABASE_URL: str | None = None
 
     JWT_SECRET_KEY: str = "development-only-change-this-secret"
     JWT_ALGORITHM: str = "HS256"

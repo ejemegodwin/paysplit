@@ -15,16 +15,18 @@ config = context.config
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
-# Use the database URL from application settings.
-database_url = normalize_database_url(settings.DATABASE_URL).replace("%", "%%")
-config.set_main_option("sqlalchemy.url", database_url)
+# Use the direct database URL for migrations when configured.
+migration_url = normalize_database_url(
+    settings.MIGRATION_DATABASE_URL or settings.DATABASE_URL
+)
+config.set_main_option("sqlalchemy.url", migration_url.replace("%", "%%"))
 
 # Make registered SQLAlchemy models available to Alembic.
 target_metadata = Base.metadata
 
 
 def run_migrations_offline() -> None:
-    url = normalize_database_url(settings.DATABASE_URL)
+    url = migration_url
 
     context.configure(
         url=url,
