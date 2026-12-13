@@ -16,6 +16,7 @@ uvicorn app.main:app --reload
 ```
 
 SQLite is used by default. Set `DATABASE_URL` for PostgreSQL. Copy `.env.example` to `.env` for local configuration. Do not commit `.env` or provider credentials.
+Set `CORS_ORIGINS` to a comma-separated allowlist of deployed web origins. Docker Compose overrides `APP_ENV=production` and requires a strong `JWT_SECRET_KEY`; local simulations remain disabled by the container configuration.
 
 ## Run API with PostgreSQL and workers
 

@@ -49,6 +49,12 @@ def process_kyc_event(event: dict, db: Session) -> bool:
             step for step in data.values()
             if isinstance(step, dict) and "status" in step
         ]
+        liveness_steps = [
+            step for name, step in data.items()
+            if isinstance(name, str)
+            and isinstance(step, dict)
+            and ("liveness" in name.lower() or "liveness" in str(step.get("type", "")).lower())
+        ]
 
         aml_passed = (
             aml is None
@@ -62,6 +68,8 @@ def process_kyc_event(event: dict, db: Session) -> bool:
             event.get("status") is True
             and bool(steps)
             and all(step.get("status") is True for step in steps)
+            and bool(liveness_steps)
+            and all(step.get("status") is True for step in liveness_steps)
             and aml_passed
         )
 

@@ -19,6 +19,8 @@ services:
     restart: unless-stopped
     env_file: .env
     environment:
+      APP_ENV: production
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?Set JWT_SECRET_KEY in .env}
       DATABASE_URL: postgresql+psycopg://paysplit:${POSTGRES_PASSWORD}@db:5432/paysplit
     ports:
       - "8000:8000"

@@ -6,7 +6,7 @@ from app.core.config import settings
 from app.core.database import get_db
 from app.core.dependencies import get_current_user
 from app.integrations.hepaid import HePaidClient, HePaidError
-from app.models import CollectionAccount, User
+from app.models import CollectionAccount, PayCycle, User
 from app.schemas.payments import CollectionAccountResponse
 from app.models import LedgerEntry, TransferStatus
 from app.services.hepaid_transfers import submit_pending_transfer
@@ -99,6 +99,9 @@ def retry_pending_transfer(
         raise HTTPException(404, "Transfer allocation not found")
     if entry.status != TransferStatus.PENDING:
         raise HTTPException(409, "Only pending transfers can be retried")
+    cycle = db.scalar(select(PayCycle).where(PayCycle.id == entry.cycle_id))
+    if cycle is not None and cycle.execution_type == "simulation":
+        raise HTTPException(409, "Simulated allocations cannot be submitted for provider payout")
     if not user.is_kyc_verified:
         raise HTTPException(403, "KYC verification is required for beneficiary transfers")
     background_tasks.add_task(submit_pending_transfer, entry.id)

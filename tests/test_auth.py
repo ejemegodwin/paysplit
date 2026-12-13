@@ -67,6 +67,55 @@ def override_get_db():
     finally:
         db.close()
 
+
+def test_simulated_transfer_cannot_be_retried(client):
+    email = "simulation-payout-block@example.com"
+    _register(client, email)
+    _verify_email(client, email)
+    token = client.post("/api/v1/auth/login", json={
+        "email": email,
+        "password": "TestPassword123!",
+    }).json()["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+
+    db = TestingSessionLocal()
+    try:
+        user = db.query(User).filter(User.email == email).one()
+        user.is_kyc_verified = True
+        db.commit()
+    finally:
+        db.close()
+
+    beneficiary = client.post("/api/v1/beneficiaries", headers=headers, json={
+        "name": "Simulation Recipient",
+        "bank_code": "001",
+        "account_number": "1234567890",
+    })
+    assert beneficiary.status_code == 201
+    rule = client.post("/api/v1/rules", headers=headers, json={
+        "name": "Simulation transfer",
+        "kind": "fixed",
+        "amount": 50000,
+        "beneficiary_id": beneficiary.json()["id"],
+    })
+    assert rule.status_code == 201
+
+    cycle = client.post("/api/v1/cycles/execute", headers=headers, json={
+        "cycle_key": "simulation-payout-block",
+        "amount_kobo": 100000,
+    })
+    assert cycle.status_code == 201
+    pending = next(
+        row for row in cycle.json()
+        if row["direction"] == "transfer" and row["status"] == "pending"
+    )
+
+    retry = client.post(
+        f"/api/v1/payments/transfers/{pending['id']}/retry",
+        headers=headers,
+    )
+    assert retry.status_code == 409
+
 @pytest.fixture
 def client(monkeypatch):
     TEST_EMAILS.clear()

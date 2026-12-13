@@ -159,6 +159,29 @@ def test_successful_kyc_webhook_verifies_user(db_session):
     assert verification.completed_at is not None
 
 
+def test_completed_kyc_without_liveness_is_rejected(db_session):
+    user = create_test_user(db_session)
+    verification = create_test_verification(db_session, user)
+
+    event = {
+        "reference_id": verification.provider_reference,
+        "verification_status": "Completed",
+        "status": True,
+        "data": {
+            "nin": {"status": True},
+        },
+    }
+
+    result = process_kyc_event(event, db_session)
+
+    db_session.refresh(user)
+    db_session.refresh(verification)
+
+    assert result is True
+    assert verification.status == KYCStatus.REJECTED
+    assert user.is_kyc_verified is False
+
+
 def test_failed_kyc_webhook_rejects_user(db_session):
     user = create_test_user(db_session)
     verification = create_test_verification(db_session, user)

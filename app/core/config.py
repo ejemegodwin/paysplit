@@ -13,6 +13,7 @@ class Settings(BaseSettings):
     JWT_SECRET_KEY: str = "development-only-change-this-secret"
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
+    CORS_ORIGINS: str = ""
 
     SMTP_HOST: str = "smtp.zeptomail.com"
     SMTP_PORT: int = 465
@@ -42,8 +43,14 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def require_production_secret(self):
-        if self.APP_ENV.lower() in {"production", "prod"} and self.JWT_SECRET_KEY == "development-only-change-this-secret":
-            raise ValueError("Set JWT_SECRET_KEY to a unique secret in production")
+        if self.APP_ENV.lower() in {"production", "prod"}:
+            unsafe_secrets = {
+                "development-only-change-this-secret",
+                "replace-with-a-long-random-secret",
+                "change-me",
+            }
+            if self.JWT_SECRET_KEY in unsafe_secrets or len(self.JWT_SECRET_KEY) < 32:
+                raise ValueError("Set JWT_SECRET_KEY to a unique random secret of at least 32 characters in production")
         return self
 
 

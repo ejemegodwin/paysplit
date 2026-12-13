@@ -14,6 +14,9 @@ def submit_pending_transfer(ledger_id: int) -> None:
         entry = db.scalar(select(LedgerEntry).where(LedgerEntry.id == ledger_id))
         if entry is None or entry.direction != "transfer" or entry.status != TransferStatus.PENDING:
             return
+        cycle = db.scalar(select(PayCycle).where(PayCycle.id == entry.cycle_id))
+        if cycle is None or cycle.execution_type == "simulation":
+            return
         user = db.scalar(select(User).where(User.id == entry.user_id))
         if user is None or not user.is_kyc_verified:
             return
