@@ -97,6 +97,21 @@ curl -X POST http://localhost:8000/api/v1/auth/login -H 'Content-Type: applicati
 curl http://localhost:8000/api/v1/wallets/me -H 'Authorization: Bearer TOKEN'
 ```
 
+## Frontend handoff flow
+
+Use the bearer token returned by customer login for every authenticated request. After registration:
+
+1. Resend or verify email with `/api/v1/auth/resend-verification` and `/api/v1/auth/verify-email`.
+2. Update the profile and expected salary day with `/api/v1/auth/profile` and read `/api/v1/auth/salary-schedule`.
+3. Start KYC with `/api/v1/kyc/start` and open the returned `verification_url`. The frontend must not mark KYC complete until the API or webhook reports `verified`.
+4. Use `/api/v1/payments/collection-account` to provision and retrieve the user's HePaid test collection account.
+5. Use `/api/v1/beneficiaries/lookup` to resolve an account name, then create the beneficiary.
+6. Create purpose wallets and fixed or percentage split rules. `POST /api/v1/rules` and `PUT /api/v1/rules/{id}` accept rule targets and priorities.
+7. Preview funds with `GET /api/v1/cycles/preview`. Run a manual split with `POST /api/v1/cycles/run-now` and a unique `cycle_key`.
+8. Poll or refresh `/api/v1/transactions`, `/api/v1/cycles/{cycle_id}/receipt`, `/api/v1/dashboard/me`, and `/api/v1/reconciliation/me` for status.
+
+Provider-backed salary credits arrive only through signed HePaid webhooks or the reconciler. The development-only `/api/v1/cycles/execute` endpoint and admin pay-in simulation create local test records and must not be presented as confirmed pay-ins.
+
 ## Design notes
 
 Amounts are integer kobo; percentage allocations use the original cycle amount and round down. Rules execute by priority, and an unaffordable allocation is skipped while later rules are checked against remaining funds. Database uniqueness guards prevent concurrent duplicate active rules per Wallet/Beneficiary and duplicate cycle creation. Journal events post equal debit and credit amounts, and journal event keys are idempotent. This remains an assessment implementation and needs independent accounting/reconciliation review before production.
